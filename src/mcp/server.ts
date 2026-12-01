@@ -152,7 +152,7 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_check_page', {
-    description: '对当前口播片段的页面图层执行制作者自检，返回文字停留、出框、字幕遮挡和跨实例确定性警告。layerIndex 是编排 layers 的零基下标，省略则检查所有页面图层。文字和确定性检查的时间以图层起点为零，无 TEXTS(t) 时文字未检查。每层 cueAlignment 核对可选 CUES 的关键动作，t 为图层局部秒数，segmentTime 和 speechTime 为片段内秒数，delta 为动作减配音的偏差，绝对值超过 0.2 秒时警告。自检不阻止预览，结果不属于审阅证据。',
+    description: '对当前口播片段的页面图层执行制作者自检，返回文字停留、出框、字幕遮挡和跨实例确定性警告。layerIndex 是编排 layers 的零基下标，省略则检查所有页面图层。文字和确定性检查的时间以图层起点为零，无 TEXTS(t) 时文字未检查。每层 cueAlignment 核对可选 CUES 的关键动作，t 为图层局部秒数，segmentTime 和 speechTime 为片段内秒数，delta 为动作减配音的偏差，绝对值超过 0.2 秒时警告。即使结果为 passed，也要逐条核对 text.incidental。自检不阻止预览，结果不属于审阅证据。',
     inputSchema: checkPageSchema,
   }, async (input, extra) => {
     try { const result = await checkPage(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
