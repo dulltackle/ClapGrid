@@ -21,7 +21,7 @@ type Draft = {
   text: string;
   phase: 'waiting' | 'ready' | 'retry' | 'blocked';
   composing: boolean;
-  problem?: string;
+  problem?: { text: string; message: string };
 };
 type Move = { destination: Destination; focus: FocusIntent };
 const dirtyDraft = (draft: Draft) => draft.text !== draft.base;
@@ -111,7 +111,7 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
       failed(cause);
       return;
     }
-    update({ ...value, phase: blocked ? 'blocked' : 'retry', problem: cause.message });
+    update({ ...value, phase: blocked ? 'blocked' : 'retry', problem: { text: value.text, message: cause.message } });
     if (move) returnFocus(value, move.focus);
   };
 
@@ -134,7 +134,7 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
         if (next.snapshot.project.id !== target.projectId || !segment || segment.text !== value.base) {
           conflict = true;
           throw new Error(next.snapshot.project.id !== target.projectId ? '工作空间绑定已失效，请复制草稿后放弃。'
-            : !segment ? '口播片段已删除，草稿仍保留，请复制后放弃。' : '文案已被其他操作修改，草稿仍保留，请复制后放弃。');
+            : !segment ? '口播片段已删除，草稿仍保留，请复制后放弃。' : '文案已被其他操作修改，草稿仍保留；不能覆盖新内容。');
         }
         ownedSnapshot.current = next;
         focus.acceptGridUpdate(() => {
@@ -293,7 +293,8 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
   const acquiring = draft?.phase === 'waiting';
   const draftStatus = deleted ? '无法保存 · 片段已删除'
     : saving ? '保存中…' : acquiring ? '正在取得修改权'
-    : draft?.phase === 'blocked' ? '无法保存' : draft?.problem ? '保存失败' : dirty ? '未保存' : '';
+    : draft?.phase === 'blocked' ? '无法保存' : draft?.problem
+      ? (draft.text === draft.problem.text ? '保存失败' : '保存失败 · 未保存') : dirty ? '未保存' : '';
   const returnToDraft = () => {
     const value = current.current;
     if (!value || deleted) return;
@@ -304,7 +305,7 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
     requestAnimationFrame(() => returnFocus(value, requested));
   };
   return {
-    draft, dirty, deleted, acquiring, saving, finishing: finishing || releasing, draftStatus, draftError: draft?.problem ?? '', notice, returnToDraft, begin, canStart, perform, discard,
+    draft, dirty, deleted, acquiring, saving, finishing: finishing || releasing, draftStatus, draftError: draft?.problem?.message ?? '', notice, returnToDraft, begin, canStart, perform, discard,
     activate: (target: Target) => {
       const requested = target.focus;
       target.focus = undefined;
@@ -327,7 +328,7 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
       if (!value || writing.current || (value.phase === 'blocked' && !value.composing) || value.text === text) return;
       pending.current = null;
       setNotice('');
-      update({ ...value, text });
+      update({ ...value, text, problem: text === value.base && !value.composing ? undefined : value.problem });
     },
     composition: (composing: boolean, text: string) => {
       const value = current.current;
@@ -336,7 +337,7 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
       const next = { ...value, composing, text };
       if (next.phase !== 'waiting' && next.phase !== 'ready' && !dirtyDraft(next)) {
         closeDraft(next, document.activeElement === editorInput(next.id));
-        if (next.problem) failed(new Error(next.problem));
+        if (next.problem) failed(new Error(next.problem.message));
       } else update(next);
     },
     save: (mode: TextCommit) => {
