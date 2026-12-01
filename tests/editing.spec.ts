@@ -76,14 +76,21 @@ for (const same of [true, false]) test(`申请修改权期间连续点击${same 
   const [id, next] = await project.seed(['原文', '下一条']);
   await page.goto(project.url);
   const gate = await holdRequest(page, '/api/edit-session');
+  const input = page.getByLabel('文案全文', { exact: true });
+  let requests = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/edit-session') requests++; });
   try {
     await page.locator(`[row-id="${id}"] [data-segment-script]`).click();
     await gate.received;
-    await page.locator(`[row-id="${same ? id : next}"] [data-segment-script]`).click();
+    await expect(input).toBeFocused();
+    if (same) await input.click();
+    else await page.locator(`[row-id="${next}"] [data-segment-script]`).click();
+    await expect(input).toHaveValue(same ? '原文' : '下一条');
   } finally { gate.release(); }
-  const input = page.getByLabel('文案全文', { exact: true });
+  await expect(page.getByText('正在取得修改权', { exact: true })).toHaveCount(0);
   await expect(input).toHaveValue(same ? '原文' : '下一条');
   await expect(input).toBeFocused();
+  expect(requests).toBe(same ? 1 : 2);
   expect((await project.status()).modification?.owner).toBe('user');
 });
 
