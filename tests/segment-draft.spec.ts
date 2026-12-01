@@ -65,6 +65,30 @@ test('显式保存迟到时保留新查找焦点，接收保存结果', async ({
   expect((await project.status()).snapshot.segments[0]!.text).toBe('A 已保存');
 });
 
+test('申请修改权期间查找保留焦点和草稿，不写入项目', async ({ page, project }) => {
+  const [a] = await project.seed(['A', 'B']);
+  const grant = await holdRequest(page, '/api/edit-session');
+  let writes = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/segments/edit') writes++; });
+  try {
+    await page.goto(project.url);
+    await page.locator(`[row-id="${a}"] [data-segment-script]`).click();
+    await grant.received;
+    const input = page.getByLabel('文案全文', { exact: true });
+    await input.fill('查找前的草稿');
+    await page.getByRole('button', { name: '查找', exact: true }).click();
+    const search = page.getByLabel('查找文案', { exact: true });
+    await search.fill('B');
+    expect(writes).toBe(0);
+    grant.release();
+    await expect(page.getByText('正在取得修改权', { exact: true })).toHaveCount(0);
+    await expect(search).toBeFocused();
+    await expect(input).toHaveValue('查找前的草稿');
+    expect(writes).toBe(0);
+    expect((await project.status()).snapshot.segments[0]!.text).toBe('A');
+  } finally { grant.release(); }
+});
+
 for (const action of ['直接切换', '改回后切换', '放弃'] as const) test(`旧申请迟到时${action}仍可立即完成`, async ({ page, project }) => {
   const [a, b] = await project.seed(['A', 'B']);
   const grant = await holdRequest(page, '/api/edit-session');
