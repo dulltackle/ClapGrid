@@ -48,6 +48,15 @@ export function SegmentScriptCell({ data, query, activeId, editorFor, speechLock
   return <div ref={editorBody} data-inline-editor={editing ? '' : undefined}
     data-segment-script={editing ? undefined : ''} title={editing ? undefined : speechLock || '单击编辑口播文案'}
     aria-disabled={!editing && speechLock ? true : undefined} onMouseDown={editing ? undefined : event => event.preventDefault()}
+    onFocus={editing ? event => {
+      const input = event.target;
+      if (!(input instanceof HTMLTextAreaElement) || node.rowIndex == null) return;
+      const cell = api.getFocusedCell();
+      if (cell?.rowIndex === node.rowIndex && cell.column.getColId() === 'text') return;
+      // AG Grid 保留聚焦行，即使它滚出了虚拟行窗口。
+      api.setFocusedCell(node.rowIndex, 'text');
+      input.focus({ preventScroll: true });
+    } : undefined}
     className={`w-full min-w-0 min-h-12 max-[720px]:min-h-[70px] max-[480px]:min-h-[80px] min-[601px]:max-[640px]:min-h-[80px] rounded-md border border-solid px-[3px] py-[11px] text-base ${editing
       ? 'flex max-h-[calc(var(--inline-editor-height,100dvh)_-_var(--space-2))] flex-col border-input bg-background focus-within:border-focus'
       : `border-transparent ${speechLock ? '' : 'cursor-text hover:bg-muted hover:inset-ring hover:inset-ring-input'}`}`}>
