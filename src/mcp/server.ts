@@ -131,7 +131,7 @@ export function createBusinessMcp(url?: string) {
     }
   });
   server.registerTool('clapgrid_import_style', {
-    description: 'sourceDirectory 指定当前工作空间内的风格绝对目录（STYLE.md、lib/subtitle.js、example/index.html），返回不可变 styleId；STYLE.md 头部可选 needs 只接受行内列表，取值仅 image-generation，格式错误或未知取值拒绝导入；最多 256 文件、32 MiB，拒绝链接。修改风格后重新导入，再设置为项目风格。',
+    description: 'sourceDirectory 指定当前工作空间内的风格绝对目录（STYLE.md、lib/subtitle.js、example/index.html），返回不可变 styleId。STYLE.md 头部可选 summary（非空单行风格简介）、uses（风格用途的单行行内列表，短语内无英文逗号，列表无空项或重复项）和 needs（行内列表，取值仅 image-generation）。格式错误或未知能力拒绝导入。可选海报放在风格根目录 poster.jpg。最多 256 文件、32 MiB，拒绝链接。修改风格后重新导入，再设置为项目风格。',
     inputSchema: importPageSchema,
   }, async (input, extra) => {
     try { const result = await importStyle(await connection(extra._meta), input.sourceDirectory, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
@@ -181,7 +181,7 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_visual_context', {
-    description: '返回页面画布 1920×1080、导出帧率、/assets/<assetId> 原件地址及导入上限；返回项目风格身份与来源；以 /style/lib/ 导入项目风格模块。页面视口按图层尺寸取偶数，render(t) 使用图层局部时间，DUR 等于 to-from。查询指定片段当前文案、说明、素材、已保存编排及有效配音的精确解码时长（秒）。timestamps 返回供应商字级时间戳（相对片段起点的秒数），null 表示无时间戳。先完成配音，再据此 duration 提交编排；缺失或待更新的配音会明确拒绝。',
+    description: '返回页面画布 1920×1080、导出帧率、/assets/<assetId> 原件地址及导入上限；返回项目风格身份、来源、简介和用途；以 /style/lib/ 导入项目风格模块。页面视口按图层尺寸取偶数，render(t) 使用图层局部时间，DUR 等于 to-from。查询指定片段当前文案、说明、素材、已保存编排及有效配音的精确解码时长（秒）。timestamps 返回供应商字级时间戳（相对片段起点的秒数），null 表示无时间戳。先完成配音，再据此 duration 提交编排；缺失或待更新的配音会明确拒绝。',
     inputSchema: z.object({ segmentId: z.uuid() }).strict(),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (input, extra) => {

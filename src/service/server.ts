@@ -502,6 +502,13 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
           stream.pipe(response);
         } catch { if (!response.headersSent) reject(404, '素材不可读取'); else response.destroy(); }
         finally { if (descriptor !== undefined) closeSync(descriptor); }
+      } else if (path === '/api/project-style/poster') {
+        try {
+          const poster = business.getProjectStylePoster(url.searchParams.get('styleId') ?? '');
+          if (!poster) { reject(404, '没有可用的风格海报'); return; }
+          response.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': poster.length });
+          response.end(poster);
+        } catch { reject(404, '没有可用的风格海报'); }
       } else if (/^\/api\/visual-context\/[a-f0-9-]{36}$/.test(path)) {
         try { json(await business.getVisualContext(path.split('/').at(-1)!)); } catch (error) { reject(400, (error as Error).message); }
       } else if (path === '/api/visual-previews') {

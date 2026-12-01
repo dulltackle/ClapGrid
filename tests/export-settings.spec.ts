@@ -1,8 +1,10 @@
 import { selectTestStyle } from './helpers/project-style.js';
 import { test, expect } from './helpers/project.js';
 import { holdResponse } from './helpers/response-gate.js';
-import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { cpSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { startService } from '../src/service/server.js';
+import { importStyle, setProjectStyle } from '../src/shared/client.js';
 
 test('导出设置查看不占修改权，原生选择器自动保存并在重开保留', async ({ page, project }) => {
   await project.seed(['A']); await page.goto(project.url);
@@ -126,7 +128,61 @@ test('项目风格随项目常驻顶栏，未设置时说明并禁用全片导�
   const name = basename(project.directory);
   await expect(title).toHaveText(`${name} · test-color`);
   await expect(exportButton).toBeEnabled();
-  await page.setViewportSize({ width: 420, height: 360 });
-  await expect(title).toBeInViewport();
-  await expect(title).toHaveText(`${name} · test-color`);
+  const styleButton = title.getByRole('button', { name: 'test-color' });
+  await styleButton.click();
+  const dialog = page.getByRole('dialog', { name: '项目风格' });
+  await expect(dialog).toContainText('test-color');
+  await expect(dialog).toContainText('版本 1');
+  await expect(dialog.getByText('没有可用的风格海报')).toBeVisible();
+  await expect(dialog.locator('img')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(styleButton).toBeFocused();
+});
+
+test('窄面板优先保留项目风格按钮，详情展示简介和海报并在图片无法显示时回退', async ({ page, project, panelDirectory }) => {
+  const projectName = '用于检查窄面板标题栏在很长的口播视频项目名称下能否优先保留完整风格入口';
+  const service = await startService({ projectDirectory: join(project.directory, projectName), panelDirectory, port: 0 });
+  try {
+    const sourceDirectory = join(project.directory, 'style');
+    cpSync(new URL('../plugins/clapgrid/styles/iso-infographic/', import.meta.url), sourceDirectory, { recursive: true });
+    const { style } = await importStyle(service.url, sourceDirectory);
+    await setProjectStyle(service.url, { expected: null, styleId: style.styleId });
+    await page.setViewportSize({ width: 960, height: 680 });
+    await page.goto(service.url);
+    const title = page.locator('header').getByRole('heading', { level: 1 });
+    const styleButton = title.getByRole('button', { name: 'iso-infographic' });
+    const summary = '用固定等距投影，在同一张图上逐步展示结构和因果。';
+    await title.hover();
+    await expect(title).toHaveAttribute('title', `${projectName} · iso-infographic\n${summary}`);
+    await styleButton.click();
+    const dialog = page.getByRole('dialog', { name: '项目风格' });
+    const close = dialog.getByRole('button', { name: '关闭', exact: true });
+    const poster = dialog.getByRole('img', { name: '风格海报' });
+    await expect(dialog).toContainText('iso-infographic');
+    await expect(dialog).toContainText('版本 4');
+    await expect(dialog).toContainText(summary);
+    await expect(dialog.getByText('风格示例，不是本项目的画面')).toBeVisible();
+    await expect.poll(() => poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
+    await close.click();
+    await expect(styleButton).toBeFocused();
+
+    await page.setViewportSize({ width: 420, height: 560 });
+    await expect(styleButton).toBeInViewport({ ratio: 1 });
+    expect(await title.getByText(projectName, { exact: true }).evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    expect(await styleButton.locator('span').evaluate(el => el.scrollWidth === el.clientWidth)).toBe(true);
+    await styleButton.press('Enter');
+    await expect(poster).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(styleButton).toBeFocused();
+    await page.route('**/api/project-style/poster?styleId=*', route => route.fulfill({ contentType: 'image/jpeg', body: '损坏的图片' }));
+    await styleButton.click();
+    await expect(dialog.getByText('没有可用的风格海报')).toBeVisible();
+    await expect(dialog).toContainText(summary);
+    await setProjectStyle(service.url, { expected: style.styleId, styleId: null });
+    await expect(dialog).toHaveCount(0);
+    await expect(styleButton).toHaveCount(0);
+    await setProjectStyle(service.url, { expected: null, styleId: style.styleId });
+    await expect(styleButton).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+  } finally { await service.close(); }
 });

@@ -1,6 +1,8 @@
 ---
 id: iso-infographic
-version: "3"
+version: "4"
+summary: 用固定等距投影，在同一张图上逐步展示结构和因果。
+uses: [讲清内部结构, 解释运作过程与因果]
 ---
 # 等距信息图
 
