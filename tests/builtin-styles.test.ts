@@ -1,8 +1,10 @@
 import { cpSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect } from 'vitest';
 import { test } from './helpers/resource-test.js';
 import { fullPage, pageProject } from './helpers/page-project.js';
+import { queryStatus } from '../src/shared/client.js';
 
 for (const [name, id, duration, text] of [
   ['等距信息图', 'iso-infographic', 12, '入口压力推开阀片，弹簧被压缩，流体便沿箭头通过阀体。'],
@@ -14,6 +16,14 @@ for (const [name, id, duration, text] of [
     const styleDirectory = join(p.root, 'builtin-style');
     cpSync(style, styleDirectory, { recursive: true });
     await p.setStyle(styleDirectory);
+    const metadata = (await queryStatus(p.service.url)).snapshot.projectStyle!;
+    expect(metadata).toMatchObject({ id, version: '4', summary: expect.stringMatching(/\S/) });
+    expect(metadata.uses.length).toBeGreaterThanOrEqual(2);
+    expect(metadata.uses.length).toBeLessThanOrEqual(4);
+    const poster = fileURLToPath(new URL('poster.jpg', style));
+    const probe = await execBytes('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height', '-of', 'json', poster]);
+    expect(JSON.parse(probe.toString()).streams).toEqual([{ codec_name: 'mjpeg', width: 1280, height: 720 }]);
+    await execBytes('ffmpeg', ['-v', 'error', '-xerror', '-i', poster, '-f', 'null', '-']);
     const sourceDirectory = join(p.root, 'example');
     cpSync(new URL('example/', style), sourceDirectory, { recursive: true });
     const { page } = await p.post('/api/codex/import-page', { sourceDirectory });

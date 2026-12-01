@@ -199,6 +199,10 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       await access.verifyEdit(token); verify();
       return styleStore(projectDirectory).import(sourceDirectory, workspaceDirectory);
     },
+    getProjectStylePoster(styleId: string) {
+      verify();
+      if (getProjectStyle()?.styleId === styleId) return styleStore(projectDirectory).read(styleId).files.get('poster.jpg');
+    },
     async setProjectStyle(token: string, input: SetProjectStyle) {
       const { expected, styleId } = setProjectStyleSchema.parse(input);
       await access.verifyEdit(token);

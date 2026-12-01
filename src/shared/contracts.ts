@@ -114,7 +114,11 @@ export type ExportTasksStatus = { locked: boolean; tasks: ExportTask[] };
 
 const styleIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const styleSourceSchema = z.object({ id: z.string(), version: z.string() });
-export const projectStyleSchema = styleSourceSchema.extend({ styleId: styleIdSchema, source: styleSourceSchema.nullable() });
+export const projectStyleSchema = styleSourceSchema.extend({
+  styleId: styleIdSchema, source: styleSourceSchema.nullable(),
+  summary: z.string().nullable().default(null),
+  uses: z.array(z.string()).default([]),
+});
 export type ProjectStyle = z.infer<typeof projectStyleSchema>;
 export const setProjectStyleSchema = z.object({ expected: styleIdSchema.nullable(), styleId: styleIdSchema.nullable() }).strict();
 export type SetProjectStyle = z.infer<typeof setProjectStyleSchema>;

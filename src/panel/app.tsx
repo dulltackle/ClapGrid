@@ -9,6 +9,7 @@ import { RowMenu } from './row-menu.js';
 import { DeleteConfirm } from './delete-confirm.js';
 import { AudioHistoryPanel } from './audio-panels.js';
 import { DetailPanel } from './detail-panel.js';
+import { ProjectStylePanel } from './project-style-panel.js';
 import { VoicePanel } from './voice-panel.js';
 import { segmentFocusCoordinator, type FocusReturn } from './dialog-focus.js';
 import { TaskDetails, taskProgress, isTaskProblem, useExportTasks } from './export-tasks.js';
@@ -123,11 +124,16 @@ export function App() {
   const compact = useSyncExternalStore(listenToPanelWidth, () => compactPanel.matches);
   const [editing] = useState(() => projectEditing(() => beginEdit(panelServiceUrl())));
   const editState = useSyncExternalStore(editing.subscribe, editing.getState);
-  const [detail, setDetail] = useState<'more' | 'voice' | 'paste' | 'tasks' | null>(null);
+  const [detail, setDetail] = useState<'more' | 'voice' | 'paste' | 'tasks' | 'style' | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const exports = useExportTasks(() => { void editing.refresh(() => queryStatus(panelServiceUrl()), setStatus, () => {}); });
   const [exportSettingsOpen, setExportSettingsOpen] = useState(false);
   const [status, setStatus] = useState<ServiceStatus>();
+  const projectStyle = status?.snapshot.projectStyle;
+  const hasProjectStyle = !!projectStyle;
+  useEffect(() => {
+    if (!hasProjectStyle) setDetail(current => current === 'style' ? null : current);
+  }, [hasProjectStyle]);
   const [reorderPreview, setReorderPreview] = useState<Segment[] | null>(null);
   const [speech, setSpeech] = useState<SpeechStatus>();
   const [inlineAudio, setInlineAudio] = useState<SpeechStatus['audio'][number] | null>(null);
@@ -589,17 +595,26 @@ export function App() {
         history: (id: string, trigger: HTMLElement) => { rememberOrigin(trigger, 'history'); setAudioHistory(id); } } },
   ];
   const searchStatus = !query ? '输入文案查找' : !matchedIds.length ? '无匹配片段' : activeMatch ? `第 ${matchedIds.indexOf(activeMatch) + 1} / ${matchedIds.length} 个匹配片段` : `${matchedIds.length} 个匹配片段，点击下一个定位`;
-  const projectStyle = status?.snapshot.projectStyle;
   const projectPath = status?.snapshot.project.directory.split(/[/\\]/).filter(Boolean) ?? [];
   // 工作空间绑定的服务将项目固定在工作空间下的 clapgrid/。
   const projectName = projectPath.at(window.location.pathname.startsWith('/binding/') ? -2 : -1) ?? '口播片段';
   const projectLabel = projectStyle ? `${projectName} · ${projectStyle.id}` : projectName;
+  const projectTitle = projectStyle?.summary ? `${projectLabel}\n${projectStyle.summary}` : projectLabel;
   const missingStyle = '未设置项目风格，暂不能导出';
   const versionIssue = panelCompatibility(buildIdentity, status?.buildIdentity, status?.activePanelIdentity);
   return <main style={{ '--project-status-height': `${footerHeight}px` } as import('react').CSSProperties} className="relative mx-auto flex h-dvh min-w-0 max-w-[1600px] flex-col gap-1 px-4 py-3 pb-2 max-[600px]:p-2 max-[450px]:px-1">
     <header className="relative mb-1 flex min-h-8 flex-none items-center justify-between gap-x-3 gap-y-1 max-[600px]:flex-wrap">
       <div className="flex min-w-0 flex-1 items-center gap-2 max-[600px]:basis-full">
-        <h1 className="m-0 min-w-0 truncate text-lg leading-tight font-semibold" title={projectLabel}>{projectLabel}</h1>
+        <h1 className="m-0 flex min-w-0 max-w-full items-center text-lg leading-tight font-semibold" title={projectTitle}>
+          <span className="min-w-0 truncate">{projectName}</span>
+          {projectStyle && <>
+            <span aria-hidden className="shrink-0 whitespace-pre">{' · '}</span>
+            <Button variant="link" size="sm" className="min-w-0 max-w-[80%] px-1 text-base underline"
+              aria-haspopup="dialog" aria-expanded={detail === 'style'} onClick={event => openDetail('style', event.currentTarget)}>
+              <span className="truncate">{projectStyle.id}</span>
+            </Button>
+          </>}
+        </h1>
         {status && !projectStyle && <span id="project-style" className="shrink-0 rounded-full bg-warning-surface px-2 py-0.5 text-xs text-warning">{missingStyle}</span>}
       </div>
       {searchOpen && <section id="segment-search" className="search-popover absolute right-0 top-full mt-1 z-30 flex min-h-10 w-[560px] max-w-full items-center gap-1 rounded-lg border border-solid border-input bg-background p-2 shadow-lg" role="dialog" aria-modal="false" aria-label="查找口播片段">
@@ -622,6 +637,7 @@ export function App() {
     </header>
     {speechLock && <p role="status" className="m-0 flex-none rounded-md bg-muted px-2 py-1 text-sm text-foreground">{speechLock}</p>}
     <p id="export-scope" className="sr-only">全片导出：查找与勾选不改变范围</p>
+    {detail === 'style' && projectStyle && <ProjectStylePanel key={projectStyle.styleId} style={projectStyle} onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
     {detail === 'more' && <DetailPanel title="更多操作" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
       <div className="flex flex-col gap-2 mb-1">
         <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" disabled={disabled} onClick={() => setDetail('paste')}>粘贴多行文案</Button>
