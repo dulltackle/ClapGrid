@@ -1,9 +1,18 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { mediaProcess } from './media-process.js';
 import { pageBrowserVersion } from './page-browser.js';
 import { verifyMedia } from './video-media.js';
 import { runPageWorker, type PageWorkerInput } from './page-worker-input.js';
+
+let rgbEncoderAvailable: Promise<boolean> | undefined;
+
+function supportsRgbEncoder() {
+  return rgbEncoderAvailable ??= mediaProcess('ffmpeg', ['-hide_banner', '-encoders'], { timeout: 5000 })
+    .then(({ stdout }) => /^[ \t]*V\S{5}[ \t]+libx264rgb(?:[ \t]|$)/m.test(stdout))
+    .catch(() => { rgbEncoderAvailable = undefined; return false; });
+}
 
 function verifyDirectory(path: string) {
   const stat = lstatSync(path, { throwIfNoEntry: false });
@@ -21,7 +30,10 @@ function cachePaths(projectDirectory: string, taskId: string) {
 
 export async function renderCachedPage(input: PageWorkerInput, assetsIdentity: Record<string, string>, config: string, taskId: string, signal: AbortSignal) {
   const { output, projectDirectory, assets, ...content } = input;
-  const key = createHash('sha256').update(JSON.stringify([1, pageBrowserVersion, content, assetsIdentity])).digest('hex');
+  signal.throwIfAborted();
+  const encoder = !input.transparent && await supportsRgbEncoder() ? 'libx264rgb' : 'ffv1';
+  signal.throwIfAborted();
+  const key = createHash('sha256').update(JSON.stringify([2, pageBrowserVersion, encoder, content, assetsIdentity])).digest('hex');
   const { directory, staging, exists } = cachePaths(projectDirectory, taskId);
   const name = key + '.mkv';
   if (exists()) {
@@ -32,7 +44,7 @@ export async function renderCachedPage(input: PageWorkerInput, assetsIdentity: R
     }
   }
   // 新缓存暂存到任务成功落盘，取消或中断时只撤销本次新增内容。
-  await runPageWorker({ ...input, assets }, config, signal);
+  await runPageWorker({ ...input, encoder }, config, signal);
   signal.throwIfAborted();
   exists();
   verifyDirectory(staging);

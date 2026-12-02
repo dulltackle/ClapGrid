@@ -8,11 +8,11 @@ import { pageBrowserExecutable, pageBrowserVersion } from './page-browser.js';
 import { styleStore } from './styles.mjs';
 import { mediaProcess } from './media-process.js';
 import { pageCueLimits, pageTexts, trackPageTexts } from './page-diagnostics.js';
-import type { PageWorkerInput } from './page-worker-input.js';
+import type { PageWorkerConfig } from './page-worker-input.js';
 import { pageStore } from './pages.js';
 
 // Chrome 由本进程直接启动并继承进程组；守护进程的强制回收也覆盖浏览器后代。
-const input = JSON.parse(await readFile(process.argv[2]!, 'utf8')) as PageWorkerInput;
+const input = JSON.parse(await readFile(process.argv[2]!, 'utf8')) as PageWorkerConfig;
 let browser: Browser | undefined; let chrome: ChildProcess | undefined; let encoder: ChildProcess | undefined;
 let stopped = false; let failure: Error | undefined;
 const failureListeners = new Set<(error: Error) => void>();
@@ -231,7 +231,10 @@ try {
     }
   } else {
     let encoderError = '';
-    encoder = spawn('ffmpeg', ['-v', 'error', '-nostdin', '-xerror', '-f', 'image2pipe', '-framerate', String(input.fps), '-vcodec', input.transparent ? 'png' : 'mjpeg', '-i', 'pipe:0', '-an', '-c:v', 'ffv1', '-level', '3', '-pix_fmt', input.transparent ? 'bgra' : 'bgr0', '-threads', '2', '-f', 'matroska', input.output], { stdio: ['pipe', 'ignore', 'pipe'] });
+    const encoding = input.encoder === 'libx264rgb'
+      ? ['-c:v', 'libx264rgb', '-qp', '0', '-preset', 'veryfast']
+      : ['-c:v', 'ffv1', '-level', '3'];
+    encoder = spawn('ffmpeg', ['-v', 'error', '-nostdin', '-xerror', '-f', 'image2pipe', '-framerate', String(input.fps), '-vcodec', input.transparent ? 'png' : 'mjpeg', '-i', 'pipe:0', '-an', ...encoding, '-pix_fmt', input.transparent ? 'bgra' : 'bgr0', '-threads', '2', '-f', 'matroska', input.output], { stdio: ['pipe', 'ignore', 'pipe'] });
     const encoded = new Promise<void>((resolve, reject) => {
       encoder!.on('error', reject); encoder!.stderr!.on('data', chunk => { encoderError = (encoderError + chunk.toString()).slice(-1500); });
       encoder!.once('close', code => code === 0 ? resolve() : reject(new Error(`页面帧编码失败：${encoderError}`)));
