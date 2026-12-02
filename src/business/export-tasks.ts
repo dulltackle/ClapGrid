@@ -1,11 +1,12 @@
-import { segmentMaterials, segmentVideos } from '../shared/contracts.js';
+import { exportFileCleanedMessage, segmentMaterials, segmentVideos } from '../shared/contracts.js';
 import type { ProjectAccess } from './project-access.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ContactSheetRequest, ExportTask, ExportTasksStatus, ExportStatus, Snapshot, SpeechStatus, SpeechTimestamp } from '../shared/contracts.js';
 import { validateImage, validateVideo } from './video-media.js';
-import { exportFiles } from './export-files.js';
+import { ExportFileCleanedError, exportFiles, latestSuccessfulPreviews } from './export-files.js';
+import { collectRenderedLayers, discardRenderedLayers } from './page-render-cache.js';
 import { blackIntervalWarnings, exportLoudnessWarning, isSilentExportAudio } from './export-checks.js';
 import { createContactSheet } from './contact-sheet.js';
 import { assembleExport, prepareExportAudio, renderExportSegment, renderExportPreview, type RenderSegment } from './export-render.js';
@@ -37,14 +38,18 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
   let controller: AbortController | undefined;
   let closed = false;
   // 由独立服务所有权保证此处没有前一服务仍在运行；不自动重试中断任务。
-  const interrupted = tasks().filter(task => !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(task.state));
-  if (interrupted.length) {
+  const recovery = tasks().filter(task =>
+    !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(task.state) ||
+    (task.state === 'succeeded' && task.renderedCaches && !task.finishedAt));
+  if (recovery.length) {
     const release = inputs.access.beginTask('export');
-    active = interrupted[0];
     running = (async () => {
-      for (const task of interrupted) {
+      for (const task of recovery) {
+        active = task;
+        if (task.state === 'succeeded') { await finishArtifacts(task); continue; }
         task.state = 'cleaning'; task.message = '正在清理中断导出'; save(task);
         await files.recover(task);
+        discardRenderedLayers(project.project.directory, task.id);
         task.state = 'interrupted'; task.message = '导出已中断，本次文件已清理；不会自动重试，请重新导出'; save(task);
       }
       active = undefined; release();
@@ -56,13 +61,61 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
     return JSON.stringify([segment, snapshot.projectStyle?.styleId ?? null, snapshot.exportSettings, speech.voice, speech.audio.filter(audio => audio.segmentId === segmentId && audio.valid).at(-1)?.taskId]);
   }
   const previewCurrent = (task: ExportTask) => task.state === 'succeeded' && task.preview!.input === previewInput(task.preview!.segmentId);
+  const getLatestPreviews = () => latestSuccessfulPreviews(tasks());
+  function previewCleaned(task: ExportTask, latest = getLatestPreviews) {
+    return task.preview && files.previewMissing(task) && latest().get(task.preview.segmentId) !== task.id;
+  }
+  function assertPreviewRetained(task: ExportTask) {
+    if (previewCleaned(task)) throw new ExportFileCleanedError();
+  }
+  async function finishArtifacts(task: ExportTask) {
+    const errors: string[] = [];
+    let history: ExportTask[] = [];
+    try {
+      history = tasks().filter(task => task.state === 'succeeded');
+      const remaining = new Set(inputs.snapshot().segments.map(segment => segment.id));
+      const keep = new Set<string>();
+      for (const previous of history.slice().reverse()) {
+        const segmentIds = previous.preview ? [previous.preview.segmentId] : previous.segmentBoundaries?.map(segment => segment.segmentId) ?? [];
+        for (const id of segmentIds) {
+          if (remaining.delete(id)) for (const name of previous.renderedCaches?.[id] ?? []) keep.add(name);
+        }
+        if (!remaining.size) break;
+      }
+      inputs.verify();
+      collectRenderedLayers(project.project.directory, task.id, keep);
+    } catch (error) { errors.push((error as Error).message); }
+    if (task.preview && latestSuccessfulPreviews(history).get(task.preview.segmentId) === task.id) {
+      for (const previous of history) {
+        if (!previous.output || previous.id === task.id || previous.preview?.segmentId !== task.preview.segmentId) continue;
+        try { await files.removePreview(previous); }
+        catch (error) { errors.push((error as Error).message); }
+      }
+    }
+    if (errors.length) {
+      task.warnings.push({ field: 'project', message: `片段产物回收失败：${errors.join('；')}` });
+    }
+    // 已记录缓存且没有结束时间的成功任务，重开时继续完成回收。
+    task.finishedAt = new Date().toISOString();
+    save(task);
+  }
   const api = {
     getExportTasks(): ExportTasksStatus {
       const all = tasks();
       return { locked: inputs.access.getActivity().task === 'export', tasks: all.filter(task => !task.preview).map(task => task.id === active?.id ? structuredClone(active) : task) };
     },
     getVisualPreviews() {
-      return { ...api.getExportTasks(), tasks: tasks().filter(task => task.preview).map(task => task.id === active?.id ? structuredClone(active) : task).map(task => ({ ...task, current: previewCurrent(task) })) };
+      inputs.verify();
+      const previews = tasks().filter(task => task.preview);
+      const latest = latestSuccessfulPreviews(previews);
+      return { locked: inputs.access.getActivity().task === 'export', tasks: previews.map(previous => {
+        const task = previous.id === active?.id ? structuredClone(active) : previous;
+        if (task.state === 'succeeded' && task.output && previewCleaned(task, () => latest)) {
+          delete task.output;
+          return { ...task, current: false, outputStatus: 'cleaned' as const, outputMessage: exportFileCleanedMessage };
+        }
+        return { ...task, current: previewCurrent(task) };
+      }) };
     },
     submitPreview(segmentId: string) { return api.submitExport(segmentId); },
     submitExport(previewSegmentId?: string): ExportTask {
@@ -77,7 +130,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       }
       const speech = inputs.speech();
       const task: ExportTask = { id: randomUUID(), createdAt: new Date().toISOString(), state: 'accepted', message: '已受理，尚未完成', completed: 0, total: snapshot.segments.length,
-        issues: [], warnings: [], ...(previewSegmentId ? { preview: { segmentId: previewSegmentId, input: previewInput(previewSegmentId), ...(!snapshot.projectStyle && { subtitleIssue: '未设置项目风格，预览不含字幕' }) } } : {}) };
+        issues: [], warnings: [], ...(previewSegmentId ? { preview: { segmentId: previewSegmentId, storage: 'previews', input: previewInput(previewSegmentId), ...(!snapshot.projectStyle && { subtitleIssue: '未设置项目风格，预览不含字幕' }) } } : {}) };
       const release = inputs.access.beginTask('export');
       try { save(task); } catch (error) { release(); throw error; }
       active = task;
@@ -85,6 +138,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       running = (async () => {
         await new Promise<void>(resolve => setImmediate(resolve));
         const outputFiles = files.open(task, signal);
+        const renderedCaches: [string, string[]][] = [];
         let assembled: Awaited<ReturnType<typeof assembleExport>> | undefined;
         try {
           signal.throwIfAborted();
@@ -166,7 +220,8 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
           for (const [index, input] of render.entries()) {
             signal.throwIfAborted();
             task.segmentId = input.segment.id; task.message = `正在渲染片段 ${input.segment.order}（${index + 1}/${render.length}）`; save(task);
-            await renderExportSegment(input, snapshot.exportSettings, workspace, index, signal);
+            const caches = await renderExportSegment(input, snapshot.exportSettings, workspace, index, task.id, signal);
+            renderedCaches.push([input.segment.id, caches]);
             task.completed++; save(task);
           }
           delete task.segmentId; task.message = previewSegmentId ? '正在拼接并验证片段合成预览' : backgroundMusic ? '正在混入背景乐并标准化响度' : '正在拼接成片并标准化响度'; save(task);
@@ -190,33 +245,44 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
             task.state = 'succeeded'; task.message = task.preview ? task.preview.subtitleIssue ?? '合成成功' : '导出成功';
             task.output = output;
             task.segmentBoundaries = assembled?.segmentBoundaries;
+            task.renderedCaches = Object.fromEntries(renderedCaches);
             if (assembled?.technicalChecks) {
               task.technicalChecks = assembled.technicalChecks;
               const warning = exportLoudnessWarning(task.technicalChecks.loudnessAfter);
               if (warning) task.warnings.push(warning);
               task.warnings.push(...blackIntervalWarnings(task.technicalChecks.blackIntervals, assembled.segmentBoundaries));
             }
-            task.finishedAt = new Date().toISOString();
           } else { task.state = 'failed'; task.message = resultMessage; }
-          save(task); active = undefined; controller = undefined; release();
+          if (!output) discardRenderedLayers(project.project.directory, task.id);
+          save(task);
         });
+        try {
+          if (task.output) await finishArtifacts(task);
+        } finally {
+          active = undefined; controller = undefined; release();
+        }
       })().catch(error => {
         // 清理或终态持久化失败时保留锁，不把仍存在的半成品说成已清理。
-        task.state = 'cleaning'; task.message = `清理或保存失败，项目仍锁定：${(error as Error).message}`;
+        if (active === task) {
+          task.state = 'cleaning'; task.message = `清理或保存失败，项目仍锁定：${(error as Error).message}`;
+        }
       });
       return structuredClone(task);
     },
     getExportFile(id: string, kind: 'file' | 'preview' = 'file') {
       const task = findTask(id);
       if (task?.state !== 'succeeded') throw new Error('成片不存在或导出未成功');
+      if (task.preview) { inputs.verify(); assertPreviewRetained(task); }
       return files.read(task, kind);
     },
-    contactSheet({ taskId, sampling }: ContactSheetRequest, signal: AbortSignal) {
+    async contactSheet({ taskId, sampling }: ContactSheetRequest, signal: AbortSignal) {
       inputs.verify();
       const task = findTask(taskId);
       if (!task) throw new Error('导出任务不存在');
       if (task.state !== 'succeeded') throw new Error('导出任务未成功，无法抽帧');
       const checkCurrent = () => {
+        inputs.verify();
+        assertPreviewRetained(task);
         if (task.preview && !previewCurrent(task)) throw new Error('片段合成预览已过期，请重新制作预览后再抽帧');
       };
       checkCurrent();
@@ -226,12 +292,16 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('导出产物文件已不存在');
         throw error;
       }
-      return createContactSheet({ projectDirectory: project.project.directory, task, source, sampling, signal, checkCurrent });
+      try { return await createContactSheet({ projectDirectory: project.project.directory, task, source, sampling, signal, checkCurrent }); }
+      catch (error) {
+        if (!signal.aborted) { inputs.verify(); assertPreviewRetained(task); }
+        throw error;
+      }
     },
     cancelExport(id: string): ExportTask {
       const task = active?.id === id ? active : tasks().find(task => task.id === id);
       if (!task) throw new Error('导出任务不存在');
-      if (active?.id === id) { task.state = 'cleaning'; task.message = '正在停止任务并清理本次文件'; save(task); controller?.abort(); }
+      if (active?.id === id && task.state !== 'succeeded') { task.state = 'cleaning'; task.message = '正在停止任务并清理本次文件'; save(task); controller?.abort(); }
       return structuredClone(task);
     },
     async close() { closed = true; controller?.abort(); await running; },

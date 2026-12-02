@@ -40,19 +40,21 @@ export async function pageProject(resources: Pick<ResourceFixtures, 'createDirec
     writeFileSync(join(sourceDirectory, 'index.html'), `<html><style>html,body{margin:0;background:transparent}</style><script>window.DUR=${context.duration};${script}</script></html>`);
     return (await post('/api/codex/import-page', { sourceDirectory })).page.pageId as string;
   }
-  async function save(layers: VisualPlan['layers'], assetIds: string[] = []) {
-    let segment = (await queryStatus(service.url)).snapshot.segments[0]!;
+  async function save(layers: VisualPlan['layers'], assetIds: string[] = [], target = segmentId) {
+    const { segment: expected, duration } = await queryVisualContext(service.url, target);
+    let segment = expected;
     await post('/api/codex/modify', { changes: [{ kind: 'materials', expected: segment, assetIds }] });
-    segment = (await queryStatus(service.url)).snapshot.segments[0]!;
-    const result = await post('/api/codex/modify', { changes: [{ kind: 'composition', expected: segment, plan: { duration: context.duration, layers } }] });
+    segment = (await queryStatus(service.url)).snapshot.segments.find(segment => segment.id === target)!;
+    const result = await post('/api/codex/modify', { changes: [{ kind: 'composition', expected: segment, plan: { duration, layers } }] });
     expect(result.summary.applied, JSON.stringify(result)).toBe(1);
   }
-  async function task(kind: 'preview' | 'export' = 'preview', timeout = 60000) {
-    const submitted = await post(kind === 'preview' ? '/api/visual-previews/submit' : '/api/exports/submit', kind === 'preview' ? { segmentId } : {});
+  async function task(kind: 'preview' | 'export' = 'preview', timeout = 60000, target = segmentId) {
+    const submitted = await post(kind === 'preview' ? '/api/visual-previews/submit' : '/api/exports/submit', kind === 'preview' ? { segmentId: target } : {});
     let task: ExportTask | undefined;
     await expect.poll(async () => {
-      task = (await fetch(service.url + (kind === 'preview' ? '/api/visual-previews' : '/api/exports')).then(r => r.json())).tasks.find((t: ExportTask) => t.id === submitted.id);
-      return task && ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(task.state);
+      const status = await fetch(service.url + (kind === 'preview' ? '/api/visual-previews' : '/api/exports')).then(r => r.json());
+      task = status.tasks.find((t: ExportTask) => t.id === submitted.id);
+      return !status.locked && task && ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(task.state);
     }, { timeout }).toBe(true);
     return task!;
   }

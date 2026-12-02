@@ -554,6 +554,7 @@ export function App() {
     return task?.state === 'failed' || task?.state === 'unknown' ? [{ task, segment }] : [];
   });
   const exportTasks = exports.exports?.tasks ?? [];
+  const composedPreviewStatus = visualPreviews.find(task => task.id === composedPreview?.id);
   const exportProblems = [...exportTasks.slice(-1), ...segments.flatMap(segment =>
     visualPreviews.filter(task => task.preview?.segmentId === segment.id).slice(-1))].filter(isTaskProblem);
   const progress = taskProgress(speech, exportTasks, visualPreviews);
@@ -670,7 +671,7 @@ export function App() {
       error={operationErrors.voice} onChange={voice => { void changeVoice(voice); }}
       onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
     {detail === 'tasks' && <DetailPanel title="任务记录" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
-      <TaskDetails progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks}
+      <TaskDetails progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks} visualPreviews={visualPreviews}
         segments={segments} cancel={id => { void exports.run(id); }} cancelBusy={exports.busy}
         errors={[operationErrors.speech, exports.operationError, exports.connectionError].filter((message): message is string => !!message)}
         retry={requestSpeech} retryReason={segment => actionsFor(segment).generate.reason} />
@@ -716,9 +717,11 @@ export function App() {
       <Button ref={previewClose} variant="outline" onClick={() => focusReturns.close(returnFocus.current.preview, () => setPreview(null))}>关闭预览</Button>
     </DetailPanel>}
     {composedPreview && <DetailPanel title="片段合成预览" label="片段合成预览" restoreWithinLayer onClose={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))} restoreFocus={returnFocus.current.preview}>
-      {!visualPreviews.find(task => task.id === composedPreview.id)?.current && <p role="status">相关输入已变化，此预览待更新，请让 agent 重新制作。</p>}
-      {composedPreview.preview?.subtitleIssue && <p>{composedPreview.preview.subtitleIssue}</p>}
-      <video className="block max-h-[60dvh] w-full shrink-0" controls autoPlay src={composedPreview.output?.previewUrl ?? composedPreview.output?.url} onError={() => reportOperation('preview', '片段合成预览不可播放，请检查任务结果')} />
+      {composedPreviewStatus?.outputStatus === 'cleaned' ? <p role="status">{composedPreviewStatus.outputMessage}</p> : <>
+        {!composedPreviewStatus?.current && <p role="status">相关输入已变化，此预览待更新，请让 agent 重新制作。</p>}
+        {composedPreview.preview?.subtitleIssue && <p>{composedPreview.preview.subtitleIssue}</p>}
+        <video className="block max-h-[60dvh] w-full shrink-0" controls autoPlay src={composedPreview.output?.previewUrl ?? composedPreview.output?.url} onError={() => reportOperation('preview', '片段合成预览不可播放，请检查任务结果')} />
+      </>}
       <Button variant="outline" onClick={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))}>关闭预览</Button>
     </DetailPanel>}
     {deleteTargets && <DeleteConfirm count={deleteTargets.targets.length} disabled={disabled} lock={lock}

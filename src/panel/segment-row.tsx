@@ -75,9 +75,9 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
   const expanded = trayId === data.id;
   const tasks = previews.filter(task => task.preview?.segmentId === data.id);
   const task = tasks.at(-1);
-  const result = tasks.filter(task => task.state === 'succeeded' && task.output).at(-1);
+  const result = tasks.filter(task => task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).at(-1);
   const ready = result?.current ? result : undefined;
-  const message = task ? task.state === 'succeeded' ? ready ? ready.preview?.subtitleIssue ?? '预览已就绪' : '预览待更新' : task.message : data.composition ? '尚未生成合成预览' : '等待 agent 编排';
+  const message = task ? task.state === 'succeeded' ? task.outputMessage ?? (ready ? ready.preview?.subtitleIssue ?? '预览已就绪' : '预览待更新') : task.message : data.composition ? '尚未生成合成预览' : '等待 agent 编排';
   return <Popover open={expanded} onOpenChange={open => { if (open !== expanded) toggleTray(data.id); }}><div data-segment-support className="flex items-center gap-0.5 pt-2">
     <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground max-[600px]:px-0.5" disabled={!connected} title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
       {materials.length ? <span className="flex items-center gap-1.5 max-[600px]:gap-0.5" aria-hidden>
@@ -86,7 +86,7 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
       </span> : <span className="flex items-center gap-1 text-xs"><PlusIcon aria-hidden />素材</span>}
     </Button></PopoverTrigger>
     {ready ? <Button variant="ghost" size="icon-sm" data-row-entry="composed-preview" className="text-ok hover:text-ok max-[600px]:hidden" title="片段合成预览已就绪" aria-label={`播放片段 ${data.order} 合成预览，已就绪`} onClick={event => composed(ready, event.currentTarget)}><PlayIcon aria-hidden /></Button>
-      : result && <span className="pointer-events-none rounded bg-warning-surface px-0.5 text-xs leading-4 text-warning max-[600px]:hidden">待更新</span>}
+      : result && <span className="pointer-events-none rounded bg-warning-surface px-0.5 text-xs leading-4 text-warning max-[600px]:hidden">{result.outputMessage ?? '待更新'}</span>}
     <PopoverContent aria-label={`片段 ${data.order} 素材面板`} className="w-[min(452px,calc(100vw-24px))] rounded-xl p-0"><section id={`materials-${data.id}`} aria-label={`片段 ${data.order} 的画面素材`} className="flex min-w-0 flex-col">
       <div className="flex min-w-0 items-center gap-2 px-4 pb-3 pt-3">
         <span className="mr-auto text-sm font-medium">画面素材 <span className="ml-1 text-xs font-normal text-muted-foreground">{materials.length}</span></span>

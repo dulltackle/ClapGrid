@@ -141,7 +141,7 @@ test('成片接触印样按导出时的片段边界排列，旧成片仍可按�
   await p.service.close();
   // 构造上线前已经成功的导出记录，产物仍是上述真实成片。
   const legacy = new DatabaseSync(database);
-  try { legacy.prepare("UPDATE export_tasks SET value = json_remove(value, '$.segmentBoundaries', '$.finishedAt', '$.technicalChecks') WHERE id = ?").run(exported.id); }
+  try { legacy.prepare("UPDATE export_tasks SET value = json_remove(value, '$.segmentBoundaries', '$.finishedAt', '$.technicalChecks', '$.renderedCaches') WHERE id = ?").run(exported.id); }
   finally { legacy.close(); }
   const reopened = await startService(p.options);
   const oldReview = await reviewTools(reopened.url, openConnection);
@@ -186,11 +186,14 @@ test('接触印样拒绝非法采样、过期预览和不可用产物，无风�
   expect(result.isError, JSON.stringify(result)).not.toBe(true);
   expect((await pixel(execBytes, (result.structuredContent as ContactSheet).frames[0]!.path, 90, 950))[2]).toBeLessThan(30);
 
-  rmSync(preview.output!.path);
-  await rejects(preview.id, sampling, /产物文件已不存在/);
+  const replacement = await p.task();
+  expect(replacement.state).toBe('succeeded');
+  await rejects(preview.id, sampling, /文件已清理/);
+  rmSync(replacement.output!.path);
+  await rejects(replacement.id, sampling, /产物文件已不存在/);
   const broken = await p.importPage("window.render=()=>{throw new Error('故障')};window.READY=true");
   await p.save([fullPage(broken, p.duration)]);
-  await rejects(preview.id, sampling, /请重新制作预览/);
+  await rejects(replacement.id, sampling, /请重新制作预览/);
   const failed = await p.task();
   expect(failed.state).toBe('failed');
   await rejects(failed.id, sampling, /任务未成功/);

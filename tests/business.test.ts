@@ -134,16 +134,25 @@ test('新增与编辑口播片段后重开，稳定身份、文案和项目顺�
   assert.deepEqual(reopened.getSnapshot(), saved);
 });
 
-for (const entry of ['clapgrid.sqlite', 'clapgrid.sqlite-wal', 'clapgrid.sqlite-shm', 'clapgrid.sqlite-journal', 'media']) {
+for (const entry of ['clapgrid.sqlite', 'clapgrid.sqlite-wal', 'clapgrid.sqlite-shm', 'clapgrid.sqlite-journal', 'media', 'previews']) {
   test(`拒绝项目内 ${entry} 符号链接，不触碰项目外文件`, ({ createDirectory, openBusiness }) => {
     const root = createDirectory(join(tmpdir(), 'clapgrid-boundary-'));
     const directory = join(root, 'project');
     mkdirSync(directory);
     const outside = join(root, 'outside');
-    if (entry === 'media') mkdirSync(outside);
+    const isDirectory = entry === 'media' || entry === 'previews';
+    if (isDirectory) mkdirSync(outside);
     else writeFileSync(outside, '项目外原始内容');
     symlinkSync(outside, join(directory, entry));
     assert.throws(() => openBusiness(directory), /项目.*路径/);
-    if (entry !== 'media') assert.equal(readFileSync(outside, 'utf8'), '项目外原始内容');
+    if (!isDirectory) assert.equal(readFileSync(outside, 'utf8'), '项目外原始内容');
   });
 }
+
+test('拒绝把普通文件用作片段合成预览目录', ({ createDirectory, openBusiness }) => {
+  const directory = createDirectory(join(tmpdir(), 'clapgrid-boundary-'));
+  const path = join(directory, 'previews');
+  writeFileSync(path, '用户文件');
+  assert.throws(() => openBusiness(directory), /项目存储路径不安全：previews/);
+  assert.equal(readFileSync(path, 'utf8'), '用户文件');
+});

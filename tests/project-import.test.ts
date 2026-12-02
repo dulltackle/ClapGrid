@@ -79,6 +79,19 @@ const { ownerAlive, processIdentity } = await import(new URL('./helpers/product-
   openConnection(() => ({ close: () => { if (!historyClosed) history.close(); } }));
   const segment = history.prepare('SELECT id FROM segments').get()!;
   const originalId = history.prepare('SELECT id FROM project_identity').get()!.id;
+  const cleanedId = randomUUID();
+  const cleanedName = `2026-01-02T03-04-05-000Z-${cleanedId}.mp4`;
+  history.prepare('INSERT INTO export_tasks VALUES (?, ?)').run(cleanedId, JSON.stringify({
+    ...exportTask, id: cleanedId, preview: { segmentId: segment.id, storage: 'previews', input: '' },
+    output: { path: join(source, 'previews', cleanedName), url: `/api/exports/${cleanedId}/file` },
+  }));
+  const currentPreviewId = randomUUID();
+  const currentPreviewPath = join(source, 'previews', `2026-01-02T03-04-05-000Z-${currentPreviewId}.mp4`);
+  mkdirSync(join(source, 'previews')); writeFileSync(currentPreviewPath, '最新预览字节');
+  history.prepare('INSERT INTO export_tasks VALUES (?, ?)').run(currentPreviewId, JSON.stringify({
+    ...exportTask, id: currentPreviewId, preview: { segmentId: segment.id, storage: 'previews', input: '' },
+    output: { path: currentPreviewPath, url: `/api/exports/${currentPreviewId}/file` },
+  }));
   history.prepare('INSERT INTO speech_tasks VALUES (?, ?, ?)').run(speechId, randomUUID(), JSON.stringify({ id: speechId, requestId: randomUUID(), segmentId: segment.id, input: { text: '旧项目文案', voice: defaultVoice }, state: 'succeeded', message: '完成', createdAt, succeededAt: createdAt }));
   history.close(); historyClosed = true; writeFileSync(join(source, 'media', `${speechId}.mp3`), '旧配音字节');
   const original = readFileSync(join(source, 'clapgrid.sqlite'));
@@ -105,6 +118,12 @@ const { ownerAlive, processIdentity } = await import(new URL('./helpers/product-
     assert.equal(exports.tasks[0].output.path, join(result.projectDirectory, 'exports', fileName));
     assert.equal(exports.tasks.length, 1, '迁入不重新导出');
     assert.equal(await (await fetch(`${imported.url}/api/exports/${taskId}/file`)).text(), '旧成片字节');
+    const previews = await (await fetch(`${imported.url}/api/visual-previews`)).json();
+    assert.equal(previews.tasks[0].id, cleanedId);
+    assert.equal(previews.tasks[0].outputStatus, 'cleaned');
+    assert.equal(previews.tasks[0].outputMessage, '文件已清理');
+    assert.equal((await fetch(`${imported.url}/api/exports/${cleanedId}/file`)).status, 410);
+    assert.equal(await (await fetch(`${imported.url}/api/exports/${currentPreviewId}/file`)).text(), '最新预览字节');
     assert.equal(await (await fetch(`${imported.url}/api/speech/audio/${speechId}`)).text(), '旧配音字节');
     const speech = await (await fetch(`${imported.url}/api/speech`)).json(); assert.equal(speech.tasks.length, 1, '迁入不重新配音');
     const editing = await beginEdit(imported.url);

@@ -6,6 +6,8 @@ import { parseArgs } from 'node:util';
 import { workspaceProject } from './workspace-service.js';
 import { readHostWorkspace } from './host-workspace.js';
 import { projectPaths } from './business/project-paths.js';
+import { latestSuccessfulPreviews } from './business/export-files.js';
+import type { ExportTask } from './shared/contracts.js';
 import { claimProjectService } from './business/service-ownership.js';
 
 /** 只接受已退出服务的源项目；服务所有权覆盖检查和复制的整个期间。 */
@@ -59,13 +61,16 @@ export async function importProject(args: string[]) {
       copied.exec('BEGIN IMMEDIATE');
       copied.prepare('UPDATE project_identity SET id = ? WHERE singleton = 1').run(randomUUID());
       if (copied.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'export_tasks'").get()) {
-        for (const row of copied.prepare('SELECT id, value FROM export_tasks').all()) {
-          const task = JSON.parse(String(row.value));
+        const tasks = copied.prepare('SELECT id, value FROM export_tasks ORDER BY rowid').all()
+          .map(row => ({ id: row.id!, task: JSON.parse(String(row.value)) as ExportTask }));
+        const latest = latestSuccessfulPreviews(tasks.map(row => row.task));
+        for (const { id, task } of tasks) {
           if (task.output?.path) {
             const path = relative(source, task.output.path);
-            if (!isAbsolute(task.output.path) || path.startsWith(`..${sep}`) || path === '..' || isAbsolute(path) || !existsSync(join(staging, path))) throw new Error('已有成片不在源项目内或文件缺失，无法完整迁入。');
+            const superseded = task.state === 'succeeded' && task.preview && latest.get(task.preview.segmentId) !== task.id;
+            if (!isAbsolute(task.output.path) || path.startsWith(`..${sep}`) || path === '..' || isAbsolute(path) || (!superseded && !existsSync(join(staging, path)))) throw new Error('已有成片不在源项目内或文件缺失，无法完整迁入。');
             task.output.path = join(project, path);
-            copied.prepare('UPDATE export_tasks SET value = ? WHERE id = ?').run(JSON.stringify(task), row.id!);
+            copied.prepare('UPDATE export_tasks SET value = ? WHERE id = ?').run(JSON.stringify(task), id);
           }
         }
       }

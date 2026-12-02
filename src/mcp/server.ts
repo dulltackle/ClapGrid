@@ -196,7 +196,7 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_visual_previews', {
-    description: '查询片段合成任务、错误、可播放结果和已记录的片段边界（序号、身份、起点、时长，时间单位为秒）。current 为 false 的旧结果不能当作当前编排；修改文案、说明、素材、编排、声音或设置后须重新制作。', inputSchema: {},
+    description: '查询片段合成任务、错误、可播放结果和已记录的片段边界（序号、身份、起点、时长，时间单位为秒）。outputStatus 为 cleaned 时，outputMessage 显示「文件已清理」。current 为 false 的旧结果不能当作当前编排；修改文案、说明、素材、编排、声音或设置后须重新制作。', inputSchema: {},
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (_input, extra) => {
     try { const result = await queryVisualPreviews(await connection(extra._meta)); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
