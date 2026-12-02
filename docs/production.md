@@ -39,6 +39,8 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
 
 `check` 的基础清单如下。尺寸、帧率、帧长、配音与素材角色按当前项目填写，不以历史项目的参数作为默认标准。
 
+制作清单或审阅记录引用的、由 agent 生成的派生媒体放在工作空间根目录的 `renders/`，例如下面的无音轨装配素材和审阅视频。若 `review` 直接引用 ClapGrid 生成的片段合成预览，则使用预览的项目内相对路径，并在重新生成成功后更新引用。文件存放规则见[制作文件存放](../plugins/clapgrid/skills/open-clapgrid/SKILL.md#制作文件存放)。
+
 ```json
 {
   "schemaVersion": 1,
@@ -51,8 +53,8 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
     "source": "src/动画.tsx",
     "audio": "audio/配音 A.wav",
     "frames": 50,
-    "assembly": "outputs/装配 A.mp4",
-    "review": "outputs/审阅 A.mp4"
+    "assembly": "renders/装配 A.mp4",
+    "review": "renders/审阅 A.mp4"
   }]
 }
 ```
