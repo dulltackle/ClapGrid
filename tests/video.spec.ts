@@ -128,14 +128,16 @@ test('离开面板期间断线关闭关联子层，返回不补执行旧恢复',
   await page.goto(project.url);
   if (await page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true }).count() === 0) await page.getByRole('button', { name: /片段 1 画面素材/ }).click(); await page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '添加画面素材', exact: true })).toBeFocused();
+  const tray = page.getByRole('button', { name: /片段 1 画面素材/ });
   await page.clock.install(); await page.clock.pauseAt(new Date(Date.now() + 1000));
   // 这是生命周期事件接线，真实重启负责使产品NDJSON编辑连接断开。
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await project.restart(async () => {
     await expect(page.getByRole('dialog', { name: '添加画面素材', exact: true })).toHaveCount(0);
-    // 固定一次离线轮询，避免本例是否清空表格取决于重启速度。
+    // 固定一次离线轮询，在重启前核对素材入口和焦点交接已失效。
     await page.clock.runFor(1000);
     await expect(page.getByRole('alert').filter({ hasText: '服务连接失败' })).toBeVisible();
+    await expect(tray).toBeDisabled();
   });
   await expect(page.getByRole('dialog', { name: '添加画面素材', exact: true })).toHaveCount(0);
   const before = await page.evaluateHandle(() => document.activeElement);
@@ -143,8 +145,7 @@ test('离开面板期间断线关闭关联子层，返回不补执行旧恢复',
   expect(await page.evaluate(node => document.activeElement === node, before)).toBe(true);
   await page.clock.resume();
   // 重连不自动重开旧浮层或抢焦点；用户再次打开后才恢复其中的添加入口。
-  const tray = page.getByRole('button', { name: /片段 1 画面素材/ });
-  await expect(tray).toBeVisible();
+  await expect(tray).toBeEnabled();
   await expect(page.getByRole('dialog', { name: '片段 1 素材面板', exact: true })).toHaveCount(0);
   expect(await page.evaluate(node => document.activeElement === node, before)).toBe(true); await before.dispose();
   await tray.press('Enter');

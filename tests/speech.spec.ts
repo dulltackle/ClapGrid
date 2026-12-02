@@ -1,7 +1,7 @@
 import { selectTestStyle } from './helpers/project-style.js';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from './helpers/media-project.js';
-import { holdResponse } from './helpers/response-gate.js';
+import { holdRequest, holdResponse } from './helpers/response-gate.js';
 import { beginEdit, querySpeech, queryExports, submitSpeech, submitSpeechBatch } from '../src/shared/client.js';
 
 for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360 }]) test(`声音设置原生键盘、失败恢复和提交互斥 ${viewport.width}`, async ({ page, project }) => {
@@ -181,6 +181,32 @@ test('配音生成期间主按钮显示进度且重复入口禁用，完成后�
   await page.keyboard.press('Escape'); await expect(page.locator(`[row-id="${id}"]`).getByRole('button', { name: '生成中…', exact: true })).toBeDisabled();
   speechControl.release(); await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   expect(speechControl.requests).toHaveLength(2);
+});
+
+test('任务在修改权申请期间锁住项目，保留草稿并等待人工重试', async ({ page, project, speechControl }) => {
+  const [a, b] = await project.seed(['A', 'B']);
+  const grant = await holdRequest(page, '/api/edit-session');
+  const input = page.getByLabel('文案全文', { exact: true });
+  const script = (id: string) => page.locator(`[row-id="${id}"] [data-segment-script]`);
+  try {
+    await page.goto(project.url);
+    await script(a!).click(); await grant.received;
+    await input.fill('A 草稿');
+    await script(b!).click();
+    speechControl.mode = 'pending';
+    await submitSpeech(project.url, { requestId: randomUUID(), segmentId: b! });
+    grant.release();
+    await expect(page.locator('footer')).toContainText('配音进行中，项目已锁定');
+    await expect(input).toBeEditable();
+    await expect(input).toBeFocused();
+    await expect(script(b!)).toHaveAttribute('aria-disabled', 'true');
+    speechControl.release();
+    await expect.poll(async () => (await project.status()).taskLocked).toBe(false);
+    expect((await project.status()).snapshot.segments[0]!.text).toBe('A');
+    await input.press('Alt+Enter');
+    await expect.poll(async () => (await project.status()).snapshot.segments[0]!.text).toBe('A 草稿');
+    await expect(input).toBeFocused();
+  } finally { grant.release(); speechControl.release(); }
 });
 
 test.describe('未配置声音', () => {

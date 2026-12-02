@@ -152,6 +152,7 @@ export function App() {
   const [speechRetry, setSpeechRetry] = useState<SpeechTask | null>(null);
   const [audioHistory, setAudioHistory] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [serviceConnectionError, setServiceConnectionError] = useState<Error>();
   const [deletedDraftOpen, setDeletedDraftOpen] = useState(false);
   const [draftVisible, setDraftVisible] = useState(false);
   const [videoEditor, setVideoEditor] = useState<{ segment: Segment; assetId: string } | null>(null);
@@ -319,15 +320,16 @@ export function App() {
   const [navigation] = useState(() => segmentNavigation({
     grid: () => grid.current, editing, focus: focusReturns,
     clearSearch: () => flushSync(() => { setQuery(''); setCurrentMatch(null); setSearchOpen(false); }),
-    inline: (id, intent) => navigationView.current!.begin(id, intent), failed,
+    inline: (id, intent) => navigationView.current!.begin(id, intent, { waitForGrant: true }), failed,
   }));
   useEffect(() => () => navigation.dispose(), [navigation]);
   const segmentDetail = useSegmentInteraction({ editing, status, accept: setStatus, acceptSpeech: setSpeech, failed, navigation, focus: focusReturns, grid: () => grid.current,
-    canEdit: () => !panelRestore && !!status && !status.taskLocked && !speech?.locked && !exports.exports?.locked,
+    canEdit: () => !panelRestore && !!status && !serviceConnectionError && !status.taskLocked && !speech?.locked && !exports.exports?.locked,
+    connectionError: serviceConnectionError,
   });
   navigationView.current = segmentDetail;
   const showDraftRecovery = segmentDetail.deleted || !!segmentDetail.draftError || (segmentDetail.dirty && !draftVisible);
-  const footerDraftStatus = showDraftRecovery || segmentDetail.saving ? segmentDetail.draftStatus : '';
+  const footerDraftStatus = segmentDetail.saving || (showDraftRecovery && !segmentDetail.acquiring) ? segmentDetail.draftStatus : '';
   const addSegment = () => segmentDetail.perform(async () => {
     const ticket = navigation.request();
     await editing.save('segments', { acquire: true }, async (token, action) => {
@@ -467,8 +469,11 @@ export function App() {
     editing.activate();
     const refresh = () => editing.refresh(
       () => Promise.all([queryStatus(panelServiceUrl()), querySpeech(panelServiceUrl()), queryVisualPreviews(panelServiceUrl())]),
-      ([next, nextSpeech, previews]) => { setStatus(next); setSpeech(nextSpeech); setVisualPreviews(previews.tasks); setError(''); },
-      cause => { setStatus(previous => navigationView.current?.draft ? previous : undefined); setError(`服务连接失败：${cause.message}。请关闭重开 ClapGrid 并核对当前工作空间。`); },
+      ([next, nextSpeech, previews]) => { setStatus(next); setSpeech(nextSpeech); setVisualPreviews(previews.tasks); setError(''); setServiceConnectionError(undefined); },
+      cause => {
+        setTrayId(null);
+        setServiceConnectionError(cause); setError(`服务连接失败：${cause.message}。请关闭重开 ClapGrid 并核对当前工作空间。`);
+      },
     );
     void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 1000);
@@ -481,8 +486,9 @@ export function App() {
   useEffect(() => {
     if (!editState.busy && !editState.editing) void editing.refresh(() => Promise.all([queryStatus(panelServiceUrl()), querySpeech(panelServiceUrl())]), ([next, nextSpeech]) => { setStatus(next); setSpeech(nextSpeech); }, () => {});
   }, [editState.busy, editState.editing, editing]);
-  const disabled = !status || !speech || speech.locked || status.taskLocked || editState.busy || segmentDetail.finishing || (editState.editing && !segmentDetail.draft) || (!!status.modification && !(editState.owner === 'segments' && editState.editing && segmentDetail.draft)) || !!panelRestore;
-  const segmentEditingBusy = segmentDetail.navigating || segmentDetail.finishing || (editState.owner === 'segments' && editState.busy);
+  const composing = !!segmentDetail.draft?.composing;
+  const disabled = !status || !speech || !!serviceConnectionError || speech.locked || status.taskLocked || editState.busy || composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.editing && !segmentDetail.draft) || (!!status.modification && !(editState.owner === 'segments' && editState.editing && segmentDetail.draft)) || !!panelRestore;
+  const segmentEditingBusy = composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.owner === 'segments' && editState.busy);
   const panelBusy = disabled || segmentDetail.dirty || segmentDetail.saving || editState.editing || mediaBusy || !!playing || !!detail || exportSettingsOpen || !!audioHistory || !!speechRetry
     || !!videoEditor || !!assetRename || !!trayId || !!preview || !!composedPreview || rowMenuOpen || !!deleteTargets || !!reorderPreview || !!panelRestore
     || selectionState !== '勾选已同步';
@@ -538,6 +544,11 @@ export function App() {
   };
 
   const segments = status?.snapshot.segments ?? [];
+  const rowData = reorderPreview ?? segments;
+  const composingSegment = composing ? segmentDetail.draft?.segment : undefined;
+  const composingIndex = (composingSegment?.order ?? 1) - 1;
+  const visibleSegments = composingSegment && !rowData.some(segment => segment.id === composingSegment.id)
+    ? [...rowData.slice(0, composingIndex), composingSegment, ...rowData.slice(composingIndex)] : rowData;
   const speechProblems = segments.flatMap(segment => {
     const task = segmentSpeech(segment.id, speech).latest;
     return task?.state === 'failed' || task?.state === 'unknown' ? [{ task, segment }] : [];
@@ -552,12 +563,14 @@ export function App() {
   const lock = speechLock || (exports.exports?.locked ? '导出进行中，项目已锁定' : status?.taskLocked ? '制作任务进行中，项目已锁定' : status?.modification?.owner === 'codex' ? 'Codex 正在修改' : status?.modification?.owner === 'user' ? '用户正在编辑' : '');
   const historySegment = segments.find(segment => segment.id === audioHistory);
   const orderWidth = Math.max(compact ? 36 : 40, 20 + String(status?.snapshot.segments.length ?? 0).length * 8);
-  const actionReason = disabled ? lock || (!status || !speech ? '正在连接项目' : '请先结束编辑或等待项目解除占用') : '';
+  const actionReason = disabled ? (segmentDetail.acquiring ? '正在取得修改权' : composing ? '正在输入法选词' : lock || (serviceConnectionError ? '服务连接已断开' : !status || !speech ? '正在连接项目' : '请先结束编辑或等待项目解除占用')) : '';
+  const scriptLock = segmentDetail.canStart() ? '' : actionReason || lock || '暂不能编辑文案';
   const actionsFor = (segment: Segment) => segmentActions({ segment, segments: status?.snapshot.segments ?? [], checkedIds: selectedIds, speech, reason: actionReason, draftText: segmentDetail.draft?.id === segment.id ? segmentDetail.draft.text : undefined });
   const checkedAction = status?.snapshot.segments[0] ? actionsFor(status.snapshot.segments[0]).deleteChecked : undefined;
   const stopAudio = () => { audioPlayer.current?.pause(); setPlaying(null); setInlineAudio(null); };
   const visualControls = {
     assets: status?.snapshot.assets ?? [],
+    connected: !serviceConnectionError,
     trayId, toggleTray: (id: string) => setTrayId(current => current === id ? null : id), previews: visualPreviews,
     composed: (task: ExportTask, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); setComposedPreview(task); },
     preview: (assetId: string, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); setPreview(assetId); },
@@ -577,10 +590,16 @@ export function App() {
       cellRendererParams: { suppressMouseEventHandling: cellControlMouse, actionsFor, drag, segmentEditingBusy: segmentEditingBusy || !!speechLock } },
     { headerName: '文案', field: 'text', flex: 1, minWidth: 116, autoHeight: true, cellClass: 'px-1!', headerClass: 'px-2!',
       cellRenderer: SegmentScriptCell,
-      cellRendererParams: { query: searchOpen ? query : '', activeId: activeMatch, speechLock,
-        editorFor: (data: Segment) => segmentDetail.draft?.id === data.id ? <TextEditor key={data.id} value={segmentDetail.draft.text} busy={editState.busy || segmentDetail.finishing}
-          change={value => navigationView.current?.change(value)} commit={mode => { void navigationView.current?.save(mode); }}
-          discard={() => { void navigationView.current?.discard(); }} onVisibilityChange={setDraftVisible} /> : null,
+      cellRendererParams: { query: searchOpen ? query : '', activeId: activeMatch, speechLock: scriptLock,
+        editorFor: (data: Segment) => {
+          const draft = segmentDetail.draft;
+          return draft?.id === data.id ? <TextEditor key={data.id} value={draft.text}
+            readOnly={segmentDetail.saving || (draft.phase === 'blocked' && !draft.composing)}
+            activate={() => segmentDetail.activate(draft.target)}
+            change={value => navigationView.current?.change(value)} commit={mode => navigationView.current?.save(mode)}
+            composition={(active, text) => { const view = navigationView.current; if (view?.draft?.target === draft.target) view.composition(active, text); }}
+            discard={() => navigationView.current?.discard()} onVisibilityChange={setDraftVisible} /> : null;
+        },
         suppressMouseEventHandling: cellControlMouse },
       suppressKeyboardEvent: params => {
         if ((params.event.target as HTMLElement).closest('textarea, input')) return true;
@@ -642,7 +661,7 @@ export function App() {
       <div className="flex flex-col gap-2 mb-1">
         <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" disabled={disabled} onClick={() => setDetail('paste')}>粘贴多行文案</Button>
         <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" disabled={!speech} onClick={() => setDetail('voice')}>声音设置</Button>
-        <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" disabled={!status} onClick={() => { rememberOrigin(moreButton.current!, 'settings'); closeDetail(); setExportSettingsOpen(true); }}>导出设置</Button>
+        <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" disabled={!status || !!serviceConnectionError} onClick={() => { rememberOrigin(moreButton.current!, 'settings'); closeDetail(); setExportSettingsOpen(true); }}>导出设置</Button>
         <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" onClick={() => setDetail('tasks')}>任务记录</Button>
       </div>
       <Button variant="outline" size="sm" className="border-input text-foreground shrink-0 self-start" onClick={closeDetail}>关闭</Button>
@@ -661,7 +680,7 @@ export function App() {
       error={operationErrors.project ?? ''} onChange={setPaste}
       onSubmit={() => { void segmentDetail.perform(() => organize({ changes: [{ kind: 'paste', text: paste }] })); }}
       onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
-    {exportSettingsOpen && status && <ExportSettingsPanel restoreFocus={returnFocus.current.settings} editing={editing} status={status} onStatus={setStatus} onError={message => reportOperation('settings', message)} onClose={() => focusReturns.close(returnFocus.current.settings, () => setExportSettingsOpen(false))} />}
+    {exportSettingsOpen && status && !serviceConnectionError && <ExportSettingsPanel restoreFocus={returnFocus.current.settings} editing={editing} status={status} onStatus={setStatus} onError={message => reportOperation('settings', message)} onClose={() => focusReturns.close(returnFocus.current.settings, () => setExportSettingsOpen(false))} />}
     {inlineAudio && <audio ref={audioPlayer} key={inlineAudio.url} src={inlineAudio.url} autoPlay onPlay={() => setPlaying(inlineAudio.taskId)} onPause={() => setPlaying(null)} onEnded={() => { setPlaying(null); setInlineAudio(null); }} onError={audioError} />}
     <AlertDialog open={!!speechRetry} onOpenChange={open => { if (!open) closeSpeechRetry(); }}>
       <AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); returnFocus.current.retry(); }}>
@@ -739,7 +758,7 @@ export function App() {
             if (key === ' ') {
               const audio = inlineAudio?.segmentId === segment.id ? inlineAudio : segmentSpeech(segment.id, speech).audio;
               if (audio) toggleAudio(audio);
-            } else if (!speechLock) segmentDetail.navigate({ id: segment.id });
+            } else if (!scriptLock) segmentDetail.navigate({ id: segment.id });
           }
           return;
         }
@@ -791,7 +810,8 @@ export function App() {
       }}
       onCellClicked={event => {
         const target = event.event?.target as HTMLElement | undefined;
-        if (!speechLock && event.colDef.field === 'text' && event.data && target?.closest('[data-segment-script]')) {
+        if (event.colDef.field === 'text' && event.data && target?.closest('[data-segment-script]')) {
+          if (scriptLock) return;
           const viewport = gridElement.current?.querySelector('.ag-grid-viewport');
           const bounds = target.closest('[role="gridcell"]')?.getBoundingClientRect();
           if (viewport && bounds && bounds.height > viewport.clientHeight && bounds.top < viewport.getBoundingClientRect().top && event.rowIndex != null) {
@@ -805,7 +825,7 @@ export function App() {
       }}
       getRowId={params => params.data.id}
 
-      rowClass="group/segment" suppressRowHoverHighlight theme={theme} loading={!status && !error} columnDefs={columns} rowData={reorderPreview ?? status?.snapshot.segments ?? []}
+      rowClass="group/segment" suppressRowHoverHighlight theme={theme} loading={!status && !error} columnDefs={columns} rowData={visibleSegments}
       defaultColDef={{ editable: false, sortable: false, resizable: false, suppressKeyboardEvent: cellControlKeyboard }}
       overlayLoadingTemplate="<span>正在连接本地服务…</span>"
       noRowsOverlayComponent={EmptyProject}
@@ -836,7 +856,8 @@ export function App() {
       <Button variant="outline" onClick={() => { void navigator.clipboard.writeText(segmentDetail.draft!.text).catch(cause => failed(cause)); }}>复制草稿</Button>
       <Button variant="outline" onClick={() => { void segmentDetail.discard(); setDeletedDraftOpen(false); }}>放弃草稿</Button>
     </section></DetailPanel>}
-    <footer ref={statusFooter} className="flex-none border-0 border-t border-solid border-input pt-1 text-xs text-muted-foreground [&_button]:px-2 [&_button]:text-xs [&_p]:m-0 [&_p]:wrap-anywhere" aria-label="项目状态">
+    <footer ref={statusFooter} className="relative flex-none border-0 border-t border-solid border-input pt-1 text-xs text-muted-foreground [&_button]:px-2 [&_button]:text-xs [&_p]:m-0 [&_p]:wrap-anywhere" aria-label="项目状态">
+      {segmentDetail.acquiring && <span role="status" className="pointer-events-none absolute right-2 bottom-full z-10 rounded bg-background px-1 shadow-sm">正在取得修改权</span>}
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 max-[600px]:gap-x-1">
         {selectedIds.length > 0 && <>
           <span className="flex-none" aria-label="勾选范围">已勾选 {selectedIds.length} 条</span>
@@ -847,6 +868,7 @@ export function App() {
           }}>删除已勾选</Button>
         </>}
         {footerDraftStatus && <span data-save-status role="status" className={segmentDetail.draftError || segmentDetail.deleted ? 'text-destructive' : undefined}>{footerDraftStatus}</span>}
+        {segmentDetail.notice && <span role="status">{segmentDetail.notice}</span>}
         {showDraftRecovery && <Button aria-label="回到草稿" variant="ghost" size="sm" onClick={event => {
           if (segmentDetail.deleted) { rememberOrigin(event.currentTarget, 'draft'); setDeletedDraftOpen(true); }
           else segmentDetail.returnToDraft();

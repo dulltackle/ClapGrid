@@ -4,219 +4,369 @@ import type { GridApi } from 'ag-grid-community';
 import { querySpeech, queryStatus, saveSegment } from '../shared/client.js';
 import { panelServiceUrl } from './service-url.js';
 import type { Segment, ServiceStatus, SpeechStatus } from '../shared/contracts.js';
-import type { FocusReturn, segmentFocusCoordinator } from './dialog-focus.js';
+import type { FocusIntent, segmentFocusCoordinator } from './dialog-focus.js';
 import type { ProjectEditing } from './project-editing.js';
-import type { SegmentDestination, SegmentNavigation } from './segment-navigation.js';
+import type { SegmentNavigation } from './segment-navigation.js';
 import type { TextCommit } from './text-editor.js';
 
 export { segmentTargets } from './segment-targets.js';
 
-export type SegmentIntent = { id: string; preventScroll?: boolean } | null;
+type Destination = { id: string; column?: string; preventScroll?: boolean } | null;
+type Target = { projectId: string; focus?: FocusIntent };
+type Draft = {
+  target: Target;
+  id: string;
+  segment: Segment;
+  base: string;
+  text: string;
+  phase: 'waiting' | 'ready' | 'retry' | 'blocked';
+  composing: boolean;
+  problem?: { text: string; message: string };
+};
+type Move = { destination: Destination; focus: FocusIntent };
+const dirtyDraft = (draft: Draft) => draft.text !== draft.base;
+const bindingLost = (error: Error) => /工作空间|服务身份/.test(error.message);
+const connectionFailure = (error: Error) => error instanceof TypeError || error.name === 'AbortError'
+  ? new Error('编辑连接已断开，请重新保存或放弃。') : error;
 
-type Draft = { id: string; base: string; text: string };
-
-/** 勾选独立于编辑；文案草稿保留修改权交接。 */
-export function useSegmentInteraction({ editing, status, accept, acceptSpeech, canEdit, failed, navigation, focus, grid }: {
+export function useSegmentInteraction({ editing, status, accept, acceptSpeech, canEdit, connectionError, failed, navigation, focus, grid }: {
   editing: ProjectEditing; status: ServiceStatus | undefined; accept: (status: ServiceStatus) => void;
-  acceptSpeech: (speech: SpeechStatus) => void;
+  acceptSpeech: (speech: SpeechStatus) => void; connectionError?: Error;
   canEdit: () => boolean; grid: () => GridApi<Segment> | null; failed: (error: Error) => void;
   navigation: SegmentNavigation; focus: ReturnType<typeof segmentFocusCoordinator>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const current = useRef(draft);
   const update = (value: Draft | null) => { current.current = value; setDraft(value); };
-  const latest = useRef({ accept }); latest.current = { accept };
+  const latest = useRef({ accept, status, canEdit });
+  latest.current = { accept, status, canEdit };
+  const ownedSnapshot = useRef<ServiceStatus | undefined>(undefined);
   const [saving, setSaving] = useState(false);
-  const [navigating, setNavigating] = useState(false);
-  // 释放修改权后仍需确认服务状态，避免旧的“用户正在编辑”造成控件再禁用一帧。
   const [finishing, setFinishing] = useState(false);
-  const [failure, setFailure] = useState<{ text: string; message: string } | null>(null);
-  const draftFailed = (cause: Error) => {
-    const value = current.current;
-    if (value && dirtyDraft(value)) setFailure({ text: value.text, message: cause.message });
-    else failed(cause);
-  };
-  const sequence = useRef(0);
+  const [releasing, setReleasing] = useState(false);
+  const [notice, setNotice] = useState('');
+  const lease = useRef<Promise<void> | null>(null);
   const lifetime = useRef(0);
-  const flight = useRef<Promise<boolean> | null>(null);
-  const actionRunning = useRef<object | null>(null);
-  const navigationFlight = useRef<{ done: Promise<void> } | null>(null);
+  const writing = useRef(false);
+  const pending = useRef<{ move?: Move } | null>(null);
+  const actionRunning = useRef(false);
+
   useEffect(() => {
-    const leave = () => { ++lifetime.current; ++sequence.current; actionRunning.current = null; flight.current = null; navigationFlight.current = null; setSaving(false); setNavigating(false); setFinishing(false); };
+    const leave = () => {
+      ++lifetime.current;
+      current.current = null; lease.current = null; pending.current = null;
+      writing.current = false; actionRunning.current = false;
+      ownedSnapshot.current = undefined;
+      setDraft(null); setSaving(false); setFinishing(false); setReleasing(false); setNotice('');
+    };
     window.addEventListener('pagehide', leave);
     return () => { leave(); window.removeEventListener('pagehide', leave); };
   }, []);
-  const dirtyDraft = (value: Draft | null) => !!value && value.text !== value.base;
-  const dirty = dirtyDraft(draft);
-  const disconnected = () => draftFailed(new Error('编辑连接已断开，草稿已保留；请重新保存或放弃。'));
-  const commit = (keepEditing = false): Promise<boolean> => {
-    if (flight.current) return flight.current;
-    const value = current.current;
-    if (!value) return Promise.resolve(!editing.getState().busy);
-    if (editing.getState().busy) return Promise.resolve(false);
-    if (keepEditing && !dirtyDraft(value)) return Promise.resolve(true);
+
+  const queueLease = (work: () => Promise<void>) => {
     const version = lifetime.current;
-    const valid = () => version === lifetime.current && current.current === value;
-    setFinishing(true);
-    const run = async () => {
-      if (dirtyDraft(value)) {
-        setSaving(true);
-        if (!editing.getState().editing) {
-          let acquired = false;
-          await editing.begin('segments', next => {
-            const segment = next.snapshot.segments.find(item => item.id === value.id);
-            if (!segment) throw new Error('口播片段已删除，草稿仍保留，请复制后放弃。');
-            if (segment.text !== value.base) throw new Error('文案已被其他操作修改，草稿仍保留；不能覆盖新内容。');
-            latest.current.accept(next); acquired = true;
-          }, disconnected, draftFailed);
-          if (!acquired || !valid()) return false;
-        }
-        let saved = false;
-        await editing.save('segments', { retain: keepEditing }, async (token, action) => {
-          const next = await saveSegment(panelServiceUrl(), { id: value.id, text: value.text }, token);
-          // 持有修改权时不会轮询；从服务核对刚保存的文案对应的配音有效性。
-          const speech = await querySpeech(panelServiceUrl()).catch(() => undefined);
-          action.apply(() => {
-            focus.acceptGridUpdate(() => { latest.current.accept(next); if (speech) acceptSpeech(speech); });
-            if (keepEditing) { setFailure(null); update({ ...value, base: value.text }); }
-            saved = true;
-          });
-        }, cause => draftFailed(new Error(`保存失败：${cause.message}`)));
-        if (!saved || keepEditing) return saved;
-      } else await editing.cancel('segments');
-      const released = await queryStatus(panelServiceUrl());
-      if (!valid()) return false;
-      focus.acceptGridUpdate(() => latest.current.accept(released));
-      setFailure(null); update(null); return true;
-    };
-    const operation = run().catch(cause => { if (valid()) draftFailed(cause instanceof Error ? cause : new Error('读取项目状态失败')); return false; }).finally(() => { if (flight.current === operation) { flight.current = null; setSaving(false); setFinishing(false); } });
-    flight.current = operation;
-    return operation;
+    // 先归还旧目标迟到取得的修改权，避免同一面板的新申请被自己的旧会话拒绝。
+    const next = (lease.current ?? Promise.resolve()).then(async () => {
+      if (version === lifetime.current) await work();
+    }).finally(() => { if (lease.current === next) lease.current = null; });
+    lease.current = next;
+    return next;
   };
-  const navigate = (intent: SegmentIntent, origin?: FocusReturn) => {
-    if (actionRunning.current || ((finishing || editing.getState().busy) && !flight.current && !navigationFlight.current)) { origin?.cancel(); return; }
-    const version = ++sequence.current;
-    const ticket = navigation.request(origin, { waitForInline: true });
-    const destination: SegmentDestination = intent && { ...intent, mode: 'inline' };
-    // 保存中的新目标共用原提交结果，不能用交接期间捕获的忙态再次提交。
-    const pendingCommit = flight.current;
-    const previous = navigationFlight.current?.done;
-    const transition = { done: Promise.resolve() };
-    navigationFlight.current = transition;
-    setNavigating(true);
-    transition.done = (async () => {
-      try {
-        // 连续点击可替换目标，但要等上次申请或释放修改权结束，不能在忙态丢弃新目标。
-        await previous;
-        if (version !== sequence.current || !ticket.valid()) { origin?.cancel(); return; }
-        if (pendingCommit && !await pendingCommit) { ticket.fail(); return; }
-        if (version !== sequence.current || !ticket.valid()) { origin?.cancel(); return; }
-        // 原位保存保留草稿和修改权，切换目标前仍需结束本次编辑。
-        if (!await commit()) { ticket.fail(); return; }
-        if (version !== sequence.current || !ticket.valid()) { origin?.cancel(); return; }
-        await ticket.arrive(() => {}, destination);
-      } finally {
-        if (navigationFlight.current === transition) { navigationFlight.current = null; setNavigating(false); }
-      }
-    })();
-  };
-  const begin = async (target: string, requested = navigation.intent()) => {
-    if (current.current || editing.getState().editing || editing.getState().busy || !canEdit()) return Promise.resolve();
-    let cancelled: Promise<boolean> | undefined;
-    await editing.begin('segments', next => {
-      focus.acceptGridUpdate(() => accept(next));
-      if (!requested.valid()) { cancelled = editing.cancel('segments'); return; }
-      const segment = next.snapshot.segments.find(item => item.id === target);
-      if (!segment) throw new Error('口播片段已删除，请选择其他片段。');
-      setFailure(null);
-      const value: Draft = { id: target, base: segment.text, text: segment.text };
-      // 原位 renderer 必须在修改权就绪时读到草稿；调用方不再处理表格时序。
-      flushSync(() => update(value));
-    }, disconnected, failed);
-    // 过期目标释放完成后，下一次导航才可重新申请。
-    await cancelled;
-  };
-  const discard = async () => {
-    if (finishing || flight.current || editing.getState().busy) return;
-    ++sequence.current;
-    const value = current.current;
+  const release = (refresh: boolean) => {
     const version = lifetime.current;
-    const restore = value ? focus.captureSegment({ id: value.id, column: 'text' }, { preventScroll: true }) : undefined;
-    setFinishing(true);
-    try {
+    if (refresh) setReleasing(true);
+    const released = queueLease(async () => {
       await editing.cancel('segments');
-      const released = await queryStatus(panelServiceUrl());
-      if (version !== lifetime.current || current.current !== value) { restore?.cancel(); return; }
-      focus.acceptGridUpdate(() => latest.current.accept(released));
-      setFailure(null);
-      if (restore) focus.close(restore, () => { update(null); restore(); });
-      else { update(null); }
-    } catch (cause) { restore?.cancel(); if (version === lifetime.current) draftFailed(cause instanceof Error ? cause : new Error('读取项目状态失败')); }
-    finally { if (version === lifetime.current) setFinishing(false); }
+      if (!refresh || version !== lifetime.current || current.current) return;
+      try {
+        const next = await queryStatus(panelServiceUrl());
+        if (version === lifetime.current && !current.current && !editing.getState().owner) {
+          focus.acceptGridUpdate(() => latest.current.accept(next));
+        }
+      } catch { /* 常规轮询会报告连接状态。 */ }
+    });
+    return released.finally(() => {
+      if (refresh && version === lifetime.current && !current.current) {
+        setReleasing(false);
+      }
+    });
+  };
+  const editorInput = (id: string) => document.querySelector<HTMLTextAreaElement>(`[row-id="${CSS.escape(id)}"] [data-inline-editor] textarea`);
+  const returnFocus = (value: Draft, requested: FocusIntent) => {
+    if (requested.valid() && current.current?.target === value.target) editorInput(value.id)?.focus({ preventScroll: true });
+  };
+  const closeDraft = (value: Draft, restore: boolean) => {
+    const origin = restore ? focus.captureSegment({ id: value.id, column: 'text' }, { preventScroll: true }) : undefined;
+    pending.current = null;
+    update(null);
+    origin?.();
+  };
+  const draftFailed = (target: Target, cause: Error, blocked = bindingLost(cause)) => {
+    const value = current.current;
+    if (value?.target !== target) return;
+    const move = pending.current?.move;
+    pending.current = null;
+    if (!dirtyDraft(value) && !value.composing) {
+      closeDraft(value, document.activeElement === editorInput(value.id));
+      failed(cause);
+      return;
+    }
+    update({ ...value, phase: blocked ? 'blocked' : 'retry', problem: { text: value.text, message: cause.message } });
+    if (move) returnFocus(value, move.focus);
+  };
+
+  useEffect(() => {
+    const value = current.current;
+    if (value && connectionError && bindingLost(connectionError)) {
+      draftFailed(value.target, connectionError, true);
+    }
+  }, [connectionError]);
+
+  const acquire = (target: Target, newSegment?: Draft) => {
+    const waiting = () => {
+      const value = current.current;
+      if (newSegment) return !value && target.focus?.valid() ? newSegment : undefined;
+      return value?.target === target && value.phase === 'waiting' ? value : undefined;
+    };
+    return queueLease(async () => {
+      if (!waiting()) return;
+      let rejected: Error | undefined;
+      let conflict = false;
+      await editing.begin('segments', next => {
+        const value = waiting();
+        if (!value) throw new Error('编辑已取消');
+        const segment = next.snapshot.segments.find(item => item.id === value.id);
+        if (next.snapshot.project.id !== target.projectId || !segment || segment.text !== value.base) {
+          conflict = true;
+          throw new Error(next.snapshot.project.id !== target.projectId ? '工作空间绑定已失效，请复制草稿后放弃。'
+            : !segment ? '口播片段已删除，草稿仍保留，请复制后放弃。' : '文案已被其他操作修改，草稿仍保留；不能覆盖新内容。');
+        }
+        ownedSnapshot.current = next;
+        focus.acceptGridUpdate(() => {
+          latest.current.accept(next);
+          if (newSegment) setNotice('');
+          update({ ...value, phase: 'ready', problem: undefined });
+        });
+      }, () => {
+        const value = current.current;
+        if (value?.target === target && value.phase === 'ready' && !writing.current) {
+          draftFailed(target, new Error('编辑连接已断开，请重新保存或放弃。'));
+        }
+      }, cause => { rejected = cause; });
+      if (waiting()) {
+        const cause = rejected ?? new Error('项目正在处理其他操作，请重新保存或放弃。');
+        if (newSegment) failed(connectionFailure(cause));
+        else draftFailed(target, connectionFailure(cause), conflict || bindingLost(cause));
+      }
+      void savePending();
+    });
+  };
+  const canStart = () => {
+    const state = editing.getState();
+    const status = latest.current.status;
+    const inlineSession = !!lease.current || (state.owner === 'segments' && !!current.current && !actionRunning.current);
+    return latest.current.canEdit() && ((!state.busy && !state.editing) || inlineSession)
+      && (!status?.modification || status === ownedSnapshot.current);
+  };
+  const begin = async (id: string, requested = navigation.intent(), { waitForGrant = false } = {}) => {
+    if (current.current || !latest.current.canEdit() || !requested.valid()) return;
+    const snapshot = latest.current.status?.snapshot;
+    const segment = grid()?.getRowNode(id)?.data;
+    if (!snapshot || !segment) return;
+    const target: Target = { projectId: snapshot.project.id, focus: requested };
+    const value: Draft = { target, id, segment, base: segment.text, text: segment.text, phase: 'waiting', composing: false };
+    if (waitForGrant) return acquire(target, value);
+    flushSync(() => {
+      setNotice(''); setReleasing(false);
+      update(value);
+    });
+    acquire(target);
+  };
+  const arrive = (move: Move) => {
+    const destination = move.destination;
+    if (!destination || !move.focus.valid()) return;
+    if (destination.column) {
+      focus.captureSegment({ id: destination.id, column: destination.column }, { preventScroll: destination.preventScroll })();
+      return;
+    }
+    if (!canStart()) return;
+    const api = grid();
+    const row = api?.getRowNode(destination.id);
+    if (!api || row?.rowIndex == null) return;
+    if (!destination.preventScroll) {
+      api.ensureColumnVisible('text'); api.ensureIndexVisible(row.rowIndex, 'middle');
+    }
+    void begin(destination.id);
+  };
+  const moveTo = (destination: Destination): Move => {
+    const requested = navigation.intent();
+    const api = grid();
+    const top = api?.getVerticalPixelRange().top;
+    const left = api?.getHorizontalPixelRange().left;
+    return { destination, focus: { valid: () => requested.valid() && api?.getVerticalPixelRange().top === top && api?.getHorizontalPixelRange().left === left } };
+  };
+  const leaveClean = (value: Draft, move?: Move) => {
+    const released = release(true);
+    closeDraft(value, !move && document.activeElement === editorInput(value.id));
+    if (move) arrive(move);
+    return released;
+  };
+
+  const write = async (value: Draft, retain: boolean) => {
+    let result: ServiceStatus | undefined;
+    await editing.save('segments', { retain }, async (token, action) => {
+      const next = await saveSegment(panelServiceUrl(), { id: value.id, text: value.text }, token);
+      const speech = await querySpeech(panelServiceUrl()).catch(() => undefined);
+      action.apply(() => {
+        ownedSnapshot.current = next;
+        focus.acceptGridUpdate(() => { latest.current.accept(next); if (speech) acceptSpeech(speech); });
+        result = next;
+      });
+    }, cause => {
+      draftFailed(value.target, new Error(`保存失败：${connectionFailure(cause).message}`));
+      if (retain) void release(false);
+    });
+    return result;
+  };
+  const savePending = async () => {
+    const value = current.current;
+    if (writing.current || !pending.current || !value || value.phase !== 'ready' || value.composing || editing.getState().busy) return;
+    const version = lifetime.current;
+    writing.current = true; setSaving(true);
+    try {
+      const result = await write(value, true);
+      if (!result || version !== lifetime.current || current.current?.target !== value.target) return;
+      const move = pending.current?.move;
+      pending.current = null;
+      const saved = { ...value, base: value.text, phase: editing.getState().editing ? 'ready' : 'retry' } as const;
+      update(saved);
+      const destination = move?.destination;
+      if (destination && !result.snapshot.segments.some(segment => segment.id === destination.id)) {
+        setNotice('文案已保存，目标片段已删除');
+        returnFocus(value, move.focus);
+      } else if (move) {
+        // 即使焦点意图已撤销，显式要求的保存和退出仍然生效。
+        void leaveClean(saved, move);
+      }
+    } finally {
+      if (version === lifetime.current) { writing.current = false; setSaving(false); }
+    }
+  };
+  const requestSave = (move?: Move) => {
+    const value = current.current;
+    if (!value || value.composing || value.phase === 'blocked' || actionRunning.current) return;
+    if (writing.current) { if (move && pending.current) pending.current = { move }; return; }
+    if (!dirtyDraft(value)) { if (move) void leaveClean(value, move); return; }
+    pending.current = { move };
+    if (value.phase === 'retry') {
+      update({ ...value, phase: 'waiting' });
+      acquire(value.target);
+    } else void savePending();
+  };
+  const discard = () => {
+    const value = current.current;
+    if (!value || value.composing || writing.current || actionRunning.current) return;
+    setNotice('');
+    void leaveClean(value);
   };
   const perform = async (work: (savedTarget: (target: Segment) => Segment) => Promise<void>) => {
-    // 有副作用的动作只接受一次；导航才使用最新目标替换策略。
-    if (finishing || actionRunning.current || flight.current || editing.getState().busy) return;
-    const action = {}; actionRunning.current = action; ++sequence.current;
-    const version = lifetime.current;
     const value = current.current;
+    if (actionRunning.current || writing.current || editing.getState().busy || value?.composing || value?.phase === 'waiting' || value?.phase === 'blocked') return;
+    actionRunning.current = true;
+    const version = lifetime.current;
+    setFinishing(true);
     try {
-      if (await commit() && version === lifetime.current && actionRunning.current === action) await work(target => {
-        // 只衔接这次已确认保存的字段；菜单快照中的其他差异继续交给业务冲突检查。
+      if (value) {
+        if (value.phase === 'retry') {
+          update({ ...value, phase: 'waiting' });
+          await acquire(value.target);
+          if (current.current?.target !== value.target || current.current.phase !== 'ready' || current.current.text !== value.text) return;
+        }
+        if (dirtyDraft(value)) {
+          writing.current = true; setSaving(true);
+          if (!await write(value, false) || version !== lifetime.current || current.current?.target !== value.target) return;
+        }
+        await leaveClean(value);
+      }
+      if (version === lifetime.current) await work(target => {
         if (!value || value.id !== target.id || target.text !== value.base) return target;
         return { ...target, text: value.text };
       });
+    } finally {
+      if (version === lifetime.current) {
+        actionRunning.current = false; writing.current = false; setSaving(false); setFinishing(false);
+      }
     }
-    finally { if (actionRunning.current === action) actionRunning.current = null; }
   };
-  const deleted = !!draft && !!status && !status.snapshot.segments.some(segment => segment.id === draft.id);
-  const activeFailure = dirty ? failure : null;
-  const draftStatus = deleted ? '无法保存 · 片段已删除' : saving ? '保存中…' : activeFailure
-    ? (draft!.text !== activeFailure.text ? '保存失败 · 未保存' : '保存失败')
-    : dirty ? '未保存' : '';
+  const dirty = !!draft && dirtyDraft(draft);
+  const deleted = !!draft && !draft.composing && !!status && !status.snapshot.segments.some(segment => segment.id === draft.id);
+  const acquiring = draft?.phase === 'waiting';
+  const draftStatus = deleted ? '无法保存 · 片段已删除'
+    : saving ? '保存中…' : acquiring ? '正在取得修改权'
+    : draft?.phase === 'blocked' ? '无法保存' : draft?.problem
+      ? (draft.text === draft.problem.text ? '保存失败' : '保存失败 · 未保存') : dirty ? '未保存' : '';
   const returnToDraft = () => {
     const value = current.current;
-    if (!value) return;
-    if (!deleted) {
-      const row = grid()?.getRowNode(value.id);
-      if (row?.rowIndex != null) { grid()?.ensureColumnVisible('text'); grid()?.ensureIndexVisible(row.rowIndex, 'middle'); }
-    }
+    if (!value || deleted) return;
+    const api = grid();
+    const row = api?.getRowNode(value.id);
+    if (row?.rowIndex != null) { api?.ensureColumnVisible('text'); api?.ensureIndexVisible(row.rowIndex, 'middle'); }
     const requested = navigation.intent();
-    requestAnimationFrame(() => {
-      if (!requested.valid() || current.current !== value) return;
-      const input = document.querySelector<HTMLTextAreaElement>('[data-inline-editor] textarea');
-      input?.scrollIntoView({ block: 'nearest' }); input?.focus({ preventScroll: true });
-    });
+    requestAnimationFrame(() => returnFocus(value, requested));
   };
-  return { draft, dirty, deleted, saving, navigating, finishing, draftStatus, draftError: activeFailure?.message ?? '', returnToDraft, navigate, begin,
-    change: (value: string) => {
-      const previous = current.current;
-      if (previous && !finishing && !flight.current) {
-        const next = { ...previous, text: value };
-        if (!dirtyDraft(next)) setFailure(null);
-        update(next);
-      }
-    },
-    commit, perform, discard,
-    save: async (mode: TextCommit) => {
-      if (finishing || flight.current || editing.getState().busy) return;
-      if (mode === 'stay') { await commit(true); return; }
+  return {
+    draft, dirty, deleted, acquiring, saving, finishing: finishing || releasing, draftStatus, draftError: draft?.problem?.message ?? '', notice, returnToDraft, begin, canStart, perform, discard,
+    activate: (target: Target) => {
+      const requested = target.focus;
+      target.focus = undefined;
       const value = current.current;
-      if (!value) return;
+      if (value?.target !== target || !requested?.valid()) return false;
       const api = grid();
       const index = api?.getRowNode(value.id)?.rowIndex;
-      const next = mode === 'advance' || mode === 'down'
-        ? index == null ? undefined : api?.getDisplayedRowAtIndex(index + 1)?.data
-        : undefined;
-      if (next && mode === 'advance') { navigate({ id: next.id }); return; }
+      if (index != null) api?.setFocusedCell(index, 'text');
+      return true;
+    },
+    navigate: (destination: Destination) => {
+      if (actionRunning.current || (!current.current && !destination)) return;
+      const move = moveTo(destination);
+      if (!current.current) arrive(move);
+      else if (destination?.id !== current.current.id) requestSave(move);
+      else if (current.current.phase === 'retry') requestSave();
+    },
+    change: (text: string) => {
+      const value = current.current;
+      if (!value || writing.current || (value.phase === 'blocked' && !value.composing) || value.text === text) return;
+      pending.current = null;
+      setNotice('');
+      update({ ...value, text, problem: text === value.base && !value.composing ? undefined : value.problem });
+    },
+    composition: (composing: boolean, text: string) => {
+      const value = current.current;
+      if (!value) return;
+      if (composing) { pending.current = null; update({ ...value, composing }); return; }
+      const next = { ...value, composing, text };
+      if (next.phase !== 'waiting' && next.phase !== 'ready' && !dirtyDraft(next)) {
+        closeDraft(next, document.activeElement === editorInput(next.id));
+        if (next.problem) failed(new Error(next.problem.message));
+      } else update(next);
+    },
+    save: (mode: TextCommit) => {
+      const value = current.current;
+      if (!value || writing.current) return;
+      if (mode === 'stay') { requestSave(); return; }
+      const api = grid();
+      const index = api?.getRowNode(value.id)?.rowIndex;
+      const next = index == null ? undefined : api?.getDisplayedRowAtIndex(index + 1)?.data;
       const textColumn = api?.getColumn('text');
       const adjacent = textColumn && (mode === 'left' ? api?.getDisplayedColBefore(textColumn)
         : mode === 'right' ? api?.getDisplayedColAfter(textColumn) : null);
-      const restore = focus.captureSegment({ id: next?.id ?? value.id, column: adjacent?.getColId() ?? 'text' },
-        { preventScroll: !next && !adjacent });
-      const requested = navigation.intent();
-      if (await commit() && requested.valid()) restore(); else restore.cancel();
+      const down = mode === 'advance' || mode === 'down';
+      const destination = {
+        id: (down ? next?.id : undefined) ?? value.id,
+        column: mode === 'advance' && next ? undefined : adjacent?.getColId() ?? 'text',
+        preventScroll: !(down && next) && !adjacent,
+      };
+      requestSave(moveTo(destination));
     },
   };
 }
-

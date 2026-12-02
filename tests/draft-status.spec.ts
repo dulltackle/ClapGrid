@@ -49,14 +49,15 @@ for (const width of [1600, 420]) {
     await page.locator(`[row-id="${id}"] [data-segment-script]`).dblclick();
     const input = page.getByLabel('文案全文', { exact: true });
     await input.fill('保留的草稿');
+    await expect.poll(async () => (await project.status()).modification?.owner).toBe('user');
     await project.restart(async () => {
       await expect(page.getByLabel('操作异常', { exact: true })).toContainText('编辑连接已断开');
       await expect(input).toHaveValue('保留的草稿');
     });
     if (scenario === '断线') {
       await input.press('Control+Enter');
+      await expect.poll(async () => (await project.status()).snapshot.segments[0]!.text).toBe('保留的草稿');
       await expect(page.locator('[data-save-status]')).toHaveCount(0);
-      expect((await project.status()).snapshot.segments[0]!.text).toBe('保留的草稿');
       return;
     }
     const before = (await project.status()).snapshot.segments[0]!;
