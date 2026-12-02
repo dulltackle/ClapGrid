@@ -79,6 +79,7 @@ export function segmentFocusCoordinator(grid: Grid, fallback: { search: ElementR
   const source = (origin: Origin, options: ReturnOptions): FocusReturn => {
     let ended = false;
     let closingIntent: FocusIntent | undefined;
+    let closingFocus: Element | null = null;
     let stop: (() => void) | undefined;
     const restore = (() => {
       if (ended) return;
@@ -86,7 +87,7 @@ export function segmentFocusCoordinator(grid: Grid, fallback: { search: ElementR
       if (!present || (closingIntent && !closingIntent.valid())) return;
       pending?.();
       const current = epoch;
-      const closingFocus = document.activeElement;
+      const previousFocus = closingIntent ? closingFocus : document.activeElement;
       let frame = 0;
       let finished = false;
       const finish = () => { finished = true; if (frame) cancelAnimationFrame(frame); if (pending === finish) pending = undefined; };
@@ -109,10 +110,12 @@ export function segmentFocusCoordinator(grid: Grid, fallback: { search: ElementR
           }
           finish(); return;
         }
-        // 关闭清理后若用户已聚焦仍可用的其他入口，首次延迟帧也不能把它夺回。
-        if (document.activeElement !== closingFocus && document.activeElement !== document.body
-          && available(document.activeElement as HTMLElement) && !document.activeElement?.closest('.ag-root')
-          && !origin.parent?.contains(document.activeElement)) { finish(); return; }
+        // 表格可能自行恢复单元格焦点，已经取得焦点的原位输入框则属于用户继续编辑的位置。
+        const active = document.activeElement;
+        if (active !== previousFocus && active !== document.body && active instanceof HTMLElement && available(active)
+          && (!active.closest('.ag-root') || active.closest('[data-inline-editor]')) && !origin.parent?.contains(active)) {
+          finish(); return;
+        }
         if (origin.parent && available(origin.parent)) {
           if (!focus(origin.trigger)) focus(origin.parent);
           finish(); return;
@@ -156,6 +159,7 @@ export function segmentFocusCoordinator(grid: Grid, fallback: { search: ElementR
     preparations.set(restore, () => {
       if (ended || closingIntent) return;
       cancelPending();
+      closingFocus = document.activeElement;
       closingIntent = intent();
     });
     restore.cancel = () => { ended = true; stop?.(); };

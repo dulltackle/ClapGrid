@@ -381,8 +381,12 @@ for (const save of [false, true]) test(`等待时勾选、菜单和虚拟滚动$
     await expect(remove).toBeDisabled();
     await expect(remove).toHaveAttribute('aria-description', '正在取得修改权');
     await expect(page.getByRole('button', { name: '拖动片段 2', exact: true })).toBeDisabled();
+    await page.clock.install(); await page.clock.pauseAt(new Date(Date.now() + 1000));
     await page.keyboard.press('Escape');
     await input.focus();
+    await page.clock.runFor(100);
+    await page.clock.resume();
+    await expect(input).toBeFocused();
     if (save) await input.press('Control+Enter');
     await viewport.evaluate(element => { element.scrollTop = element.scrollHeight; });
     await expect(page.locator(`[row-id="${ids.at(-1)}"] [data-segment-script]`)).toBeInViewport();
