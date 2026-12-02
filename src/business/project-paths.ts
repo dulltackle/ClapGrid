@@ -1,7 +1,16 @@
-import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 export const projectFormatVersion = 2;
+
+export function ensureProjectGitIgnore(projectDirectory: string) {
+  try {
+    if (realpathSync(projectDirectory) !== projectDirectory) return;
+    writeFileSync(join(projectDirectory, '.gitignore'), '*\n', { flag: 'wx' });
+  } catch {
+    // 保留用户已有的路径。无法补写 Git 忽略规则时，项目仍可打开。
+  }
+}
 
 /** 用户指定根目录可使用别名；项目内部的存储入口不能链接至其他位置。 */
 export function projectPaths(directory: string) {

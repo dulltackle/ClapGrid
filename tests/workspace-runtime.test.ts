@@ -76,9 +76,14 @@ test('打包入口按宿主工作空间打开，表格与业务 MCP 一致，切
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope: { kind: 'all' } }) })).json();
   assert.deepEqual(selection.tables, [], '断线请求不应残留表格');
   const alias = join(root, 'alias'); symlinkSync(first, alias);
+  const projectIgnore = join(first, 'clapgrid', '.gitignore');
+  rmSync(projectIgnore);
+  await cli('workspace-status', first);
+  assert.equal(existsSync(projectIgnore), false);
   const again = await cli('open', alias);
   assert.equal(again.instanceId, opened.instanceId);
   assert.equal(again.snapshot.project.id, opened.snapshot.project.id);
+  assert.equal(readFileSync(projectIgnore, 'utf8'), '*\n');
   await execCommand('git', ['init', '--quiet', first]);
   await execCommand('git', ['-C', first, 'commit', '--allow-empty', '-m', 'test: 创建工作空间回归基线'], {
     env: { ...process.env, GIT_AUTHOR_NAME: 'ClapGrid 测试', GIT_AUTHOR_EMAIL: 'test@example.invalid',
@@ -91,8 +96,10 @@ test('打包入口按宿主工作空间打开，表格与业务 MCP 一致，切
   await connectMcp(client, new StdioClientTransport({ command: process.execPath, args: [join(dist, 'mcp/main.js')], env: Object.fromEntries(Object.entries(env).filter((e): e is [string,string] => typeof e[1] === 'string')) }));
 
   const tool = (name: string, args = {}) => client.callTool({ name, arguments: args, _meta: { threadId } });
+  rmSync(projectIgnore);
   const ready = await tool('clapgrid_prepare_panel');
   assert.notEqual(ready.isError, true);
+  assert.equal(readFileSync(projectIgnore, 'utf8'), '*\n');
   const prepared = ready.structuredContent as Record<string, any>;
   assert.equal(prepared.state, 'ready');
   assert.equal(prepared.instanceId, opened.instanceId);

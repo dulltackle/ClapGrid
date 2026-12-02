@@ -1,7 +1,7 @@
 import { test } from './helpers/resource-test.js';
 import { vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
@@ -29,8 +29,11 @@ test('打包后台入口重复启动复用同一项目，拒绝其他项目，�
   const first = await cli('start');
   pid = first.pid;
   const firstProcess = serviceProcess(first.pid); ownProcess(() => firstProcess);
+  const projectIgnore = join(project, '.gitignore');
+  unlinkSync(projectIgnore);
   const again = await cli('start');
   assert.deepEqual([again.instanceId, again.pid, again.snapshot.project.id], [first.instanceId, first.pid, first.snapshot.project.id]);
+  assert.equal(readFileSync(projectIgnore, 'utf8'), '*\n');
   await assert.rejects(cli('start', join(root, 'other')), /属于其他项目/);
   assert.equal((await cli('status')).instanceId, first.instanceId);
   assert.equal((await cli('stop')).outcome, 'stopping');

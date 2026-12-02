@@ -18,13 +18,14 @@ import { backgroundMusicBytes, backgroundMusicName, backgroundMusicPath, decodeB
 import { backgroundMusicSchema, setBackgroundMusicSchema } from '../shared/contracts.js';
 import { prepareMaterial, prepareVideo, validateImage, validateVideo, mediaPath, verifyMedia, discardImport } from './video-media.js';
 import { importVideoSchema, importMaterialSchema, renameMaterialSchema, type ImportMaterial, type RenameMaterial, type ImportVideo } from '../shared/contracts.js';
-import { projectFormatVersion, projectPaths } from './project-paths.js';
+import { ensureProjectGitIgnore, projectFormatVersion, projectPaths } from './project-paths.js';
 import { DatabaseSync } from 'node:sqlite';
 import { segmentMaterials, visualPlanSchema, addSegmentSchema, editSegmentSchema, snapshotSchema, type Snapshot, batchSchema, type Batch, type ChangeResult, scopeSchema, selectionSchema, scopedOperationSchema, type SegmentScope, type ScopedOperation, type SegmentQueryResult } from '../shared/contracts.js';
 
 /** HTTP 和未来业务操作的唯一业务入口；数据库不向适配层开放。 */
 export function openBusiness(directory: string, speechRuntime: SpeechRuntime = { key: () => '', configPath: '.env' }, verifyRuntime: () => void = () => {}) {
   const paths = projectPaths(directory);
+  ensureProjectGitIgnore(paths.projectDirectory);
   const verify = () => { verifyRuntime(); paths.verify(); };
   mkdirSync(paths.mediaDirectory, { recursive: true });
   const db = new DatabaseSync(paths.database);

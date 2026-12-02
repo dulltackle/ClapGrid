@@ -5,7 +5,7 @@ import { realpathSync, existsSync, openSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
-import { projectPaths } from './business/project-paths.js';
+import { ensureProjectGitIgnore, projectPaths } from './business/project-paths.js';
 import { serviceOptions } from './service/options.js';
 import { queryStatus } from './shared/client.js';
 
@@ -51,7 +51,9 @@ try {
       else throw error;
     }
     if (!offline) {
-      console.log(JSON.stringify(await verify(), null, 2));
+      const status = await verify();
+      ensureProjectGitIgnore(status.snapshot.project.directory);
+      console.log(JSON.stringify(status, null, 2));
     } else {
       const { projectDirectory } = projectPaths(options.projectDirectory);
       const log = openSync(join(projectDirectory, 'service.log'), 'a', 0o600);
