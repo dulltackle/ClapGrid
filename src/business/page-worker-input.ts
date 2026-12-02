@@ -12,6 +12,7 @@ export type PageWorkerInput = {
 } & ({ pageId: string; subtitleText?: never; subtitleWords?: never } | {
   pageId?: never; subtitleText: string; subtitleWords?: { text: string; start: number; end: number }[];
 });
+export type PageWorkerConfig = PageWorkerInput & { encoder?: 'ffv1' | 'libx264rgb' };
 
 export function pageGeometry(layer: PageLayer) {
   return {
@@ -32,7 +33,7 @@ export function pageOutputTransform(layer: PageLayer) {
   return { x: x + (width - scaledWidth) / 2, y: y + (height - scaledHeight) / 2, scaleX: scaledWidth / width, scaleY: scaledHeight / height };
 }
 
-export async function runPageWorker(input: PageWorkerInput, config: string, signal: AbortSignal) {
+export async function runPageWorker(input: PageWorkerConfig, config: string, signal: AbortSignal) {
   await writeFile(config, JSON.stringify(input), { flag: 'wx' });
   const sourceMode = import.meta.url.endsWith('.ts');
   // 打包后的服务模块仍从固定的 business 目录启动 worker。

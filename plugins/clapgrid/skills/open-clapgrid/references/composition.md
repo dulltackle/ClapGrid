@@ -42,7 +42,7 @@
 
 页面图层声明的本句素材计入编排覆盖校验。页面背景同样须连续覆盖整句。
 
-页面渲染失败会在任务问题中指明片段与原因，不产生成片。渲染使用固定浏览器、软件渲染和双页面实例产生 FFV1 中间视频，与预览及导出共用滤镜链；组件来源见 [Linux 组件](https://github.com/dulltackle/ClapGrid/blob/main/docs/linux-components.md)，决策见 [ADR0015](https://github.com/dulltackle/ClapGrid/blob/main/docs/adr/0015-page-rendering.md)。
+页面渲染失败会在任务问题中指明片段与原因，不产生成片。渲染使用固定浏览器、软件渲染和双页面实例。不透明页面层以 `libx264rgb -qp 0` 无损编码，当前 FFmpeg 缺少该编码器时自动回退到 FFV1 `bgr0`。透明页面叠加和字幕层使用 FFV1 `bgra` 保留透明通道。中间视频供预览和导出的共用滤镜链读取。组件来源与编码规则分别见 [Linux 组件](https://github.com/dulltackle/ClapGrid/blob/main/docs/linux-components.md)和 [ADR0015](https://github.com/dulltackle/ClapGrid/blob/main/docs/adr/0015-page-rendering.md)。
 
 ## 风格
 
