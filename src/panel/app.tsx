@@ -471,7 +471,7 @@ export function App() {
       () => Promise.all([queryStatus(panelServiceUrl()), querySpeech(panelServiceUrl()), queryVisualPreviews(panelServiceUrl())]),
       ([next, nextSpeech, previews]) => { setStatus(next); setSpeech(nextSpeech); setVisualPreviews(previews.tasks); setError(''); setServiceConnectionError(undefined); },
       cause => {
-        setStatus(previous => navigationView.current?.draft ? previous : undefined);
+        setTrayId(null);
         setServiceConnectionError(cause); setError(`服务连接失败：${cause.message}。请关闭重开 ClapGrid 并核对当前工作空间。`);
       },
     );
@@ -570,6 +570,7 @@ export function App() {
   const stopAudio = () => { audioPlayer.current?.pause(); setPlaying(null); setInlineAudio(null); };
   const visualControls = {
     assets: status?.snapshot.assets ?? [],
+    connected: !serviceConnectionError,
     trayId, toggleTray: (id: string) => setTrayId(current => current === id ? null : id), previews: visualPreviews,
     composed: (task: ExportTask, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); setComposedPreview(task); },
     preview: (assetId: string, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); setPreview(assetId); },
@@ -660,7 +661,7 @@ export function App() {
       <div className="flex flex-col gap-2 mb-1">
         <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" disabled={disabled} onClick={() => setDetail('paste')}>粘贴多行文案</Button>
         <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" disabled={!speech} onClick={() => setDetail('voice')}>声音设置</Button>
-        <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" disabled={!status} onClick={() => { rememberOrigin(moreButton.current!, 'settings'); closeDetail(); setExportSettingsOpen(true); }}>导出设置</Button>
+        <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" disabled={!status || !!serviceConnectionError} onClick={() => { rememberOrigin(moreButton.current!, 'settings'); closeDetail(); setExportSettingsOpen(true); }}>导出设置</Button>
         <Button variant="outline" size="sm" className="border-input text-foreground shrink-0" onClick={() => setDetail('tasks')}>任务记录</Button>
       </div>
       <Button variant="outline" size="sm" className="border-input text-foreground shrink-0 self-start" onClick={closeDetail}>关闭</Button>
@@ -679,7 +680,7 @@ export function App() {
       error={operationErrors.project ?? ''} onChange={setPaste}
       onSubmit={() => { void segmentDetail.perform(() => organize({ changes: [{ kind: 'paste', text: paste }] })); }}
       onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
-    {exportSettingsOpen && status && <ExportSettingsPanel restoreFocus={returnFocus.current.settings} editing={editing} status={status} onStatus={setStatus} onError={message => reportOperation('settings', message)} onClose={() => focusReturns.close(returnFocus.current.settings, () => setExportSettingsOpen(false))} />}
+    {exportSettingsOpen && status && !serviceConnectionError && <ExportSettingsPanel restoreFocus={returnFocus.current.settings} editing={editing} status={status} onStatus={setStatus} onError={message => reportOperation('settings', message)} onClose={() => focusReturns.close(returnFocus.current.settings, () => setExportSettingsOpen(false))} />}
     {inlineAudio && <audio ref={audioPlayer} key={inlineAudio.url} src={inlineAudio.url} autoPlay onPlay={() => setPlaying(inlineAudio.taskId)} onPause={() => setPlaying(null)} onEnded={() => { setPlaying(null); setInlineAudio(null); }} onError={audioError} />}
     <AlertDialog open={!!speechRetry} onOpenChange={open => { if (!open) closeSpeechRetry(); }}>
       <AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); returnFocus.current.retry(); }}>

@@ -12,6 +12,7 @@ import { SearchText } from './text-search.js';
 
 type VisualProps = {
   segmentEditingBusy?: boolean;
+  connected: boolean;
   assets: ServiceStatus['snapshot']['assets']; preview: (assetId: string, trigger: HTMLButtonElement) => void;
   trayId: string | null; toggleTray: (id: string) => void;
   previews: ExportTask[]; composed: (task: ExportTask, trigger: HTMLButtonElement) => void;
@@ -64,7 +65,7 @@ export function SegmentScriptCell({ data, query, activeId, editorFor, speechLock
   </div>;
 }
 
-export function SegmentMaterialsCell({ data, assets, preview, associate, rename, unlink, actionsFor, trayId, toggleTray, previews, composed, segmentEditingBusy }: VisualProps & {
+export function SegmentMaterialsCell({ data, assets, preview, associate, rename, unlink, actionsFor, trayId, toggleTray, previews, composed, segmentEditingBusy, connected }: VisualProps & {
   data?: Segment; actionsFor: (segment: Segment) => SegmentActions;
 }) {
   const trayTrigger = useRef<HTMLButtonElement>(null);
@@ -78,7 +79,7 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
   const ready = result?.current ? result : undefined;
   const message = task ? task.state === 'succeeded' ? ready ? ready.preview?.subtitleIssue ?? '预览已就绪' : '预览待更新' : task.message : data.composition ? '尚未生成合成预览' : '等待 agent 编排';
   return <Popover open={expanded} onOpenChange={open => { if (open !== expanded) toggleTray(data.id); }}><div data-segment-support className="flex items-center gap-0.5 pt-2">
-    <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground max-[600px]:px-0.5" title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
+    <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground max-[600px]:px-0.5" disabled={!connected} title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
       {materials.length ? <span className="flex items-center gap-1.5 max-[600px]:gap-0.5" aria-hidden>
         <span className="flex gap-0.5">{materials.slice(0, 3).map((assetId, index) => <span key={`${index}-${assetId}`} className="relative flex size-6 items-center justify-center overflow-hidden rounded-sm border border-solid border-input bg-muted max-[600px]:h-4 max-[600px]:w-3"><ImageIcon className="size-3 text-muted-foreground" /><img src={`${panelServiceUrl()}/api/media/${assetId}/thumbnail`} alt="" className="absolute inset-0 h-full w-full object-cover" onError={event => { event.currentTarget.hidden = true; }} /></span>)}</span>
         <span className="text-xs tabular-nums">{materials.length}</span>
