@@ -45,6 +45,8 @@ npm run start -- --project /绝对路径/验证项目
 
 正式插件将项目保存在工作空间的 `clapgrid/`。`clapgrid.sqlite` 保存项目和任务记录，素材、页面、风格及成片分别存放在 `media/`、`pages/`、`styles/` 和 `exports/`；后台启动日志位于 `service.log`。
 
+`clapgrid/` 是放在版本库之外的项目数据目录。ClapGrid 打开项目时会补齐缺失的 `clapgrid/.gitignore`，让 Git 忽略其中尚未跟踪的项目数据。已有的忽略规则或 Git 跟踪记录仍然有效。工作空间中的文案、制作卡、页面源目录、风格源目录和制作清单等源文件仍由你用 Git 管理。备份项目时，请复制整个 `clapgrid/` 目录。
+
 服务仅监听 `127.0.0.1` 并核对 Host 和 Origin，同机进程仍可访问。预览通过已登记的素材身份提供，导入使用用户指定的来源，运行配置与密钥存放在项目外。文件访问规则见[本地文件与素材](docs/product-contract.md#本地文件与素材)。
 
 ## 画面素材与编排

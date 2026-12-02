@@ -3,7 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { expect, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, existsSync, rmSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, rmSync, readFileSync, renameSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -25,6 +25,8 @@ const { ownerAlive, processIdentity } = await import(new URL('./helpers/product-
   const business = openBusiness(source); live.add(business);
 
   business.addSegment('旧项目文案'); await business.close(); live.delete(business);
+  const sourceIgnore = join(source, '.gitignore');
+  unlinkSync(sourceIgnore);
   const host = join(root, 'host.cjs');
   writeFileSync(host, `#!/usr/bin/env node\nrequire('node:readline').createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);console.log(JSON.stringify({id:r.id,result:r.method==='initialize'?{}:{thread:{id:'11111111-1111-4111-8111-111111111111',cwd:${JSON.stringify(workspace)}}}}));});`, { mode: 0o700 });
   const dist = join(root, 'dist'); mkdirSync(join(dist, 'panel'), { recursive: true }); writeFileSync(join(dist, 'panel', 'index.html'), 'ClapGrid'); writeFileSync(join(root, 'package.json'), '{"type":"module"}');
@@ -44,6 +46,7 @@ const { ownerAlive, processIdentity } = await import(new URL('./helpers/product-
   writeFileSync(join(source, 'media-active.json'), '{}');
   await assert.rejects(cli('--source', source, '--confirm-idle'), /媒体进程/);
   assert.equal(existsSync(join(workspace, 'clapgrid')), false);
+  assert.equal(existsSync(sourceIgnore), false);
   rmSync(join(source, 'media-active.json'));
   const panelDirectory = join(root, 'panel'); mkdirSync(panelDirectory); writeFileSync(join(panelDirectory, 'index.html'), 'ClapGrid');
   const running = await startService({ projectDirectory: source, panelDirectory, port: 0 });
@@ -51,6 +54,7 @@ const { ownerAlive, processIdentity } = await import(new URL('./helpers/product-
 
   await assert.rejects(cli('--source', source, '--confirm-idle'), /源项目服务仍在运行/);
   await running.close();
+  unlinkSync(sourceIgnore);
   const legacy = new DatabaseSync(join(source, 'clapgrid.sqlite'));
   let legacyClosed = false;
   openConnection(() => ({ close: () => { if (!legacyClosed) legacy.close(); } }));
@@ -80,12 +84,16 @@ const { ownerAlive, processIdentity } = await import(new URL('./helpers/product-
   const original = readFileSync(join(source, 'clapgrid.sqlite'));
   const result = JSON.parse((await cli('--source', source, '--confirm-idle')).stdout);
   assert.equal(result.projectDirectory, join(workspace, 'clapgrid'));
+  const importedIgnore = join(result.projectDirectory, '.gitignore');
+  assert.equal(existsSync(sourceIgnore), false);
+  assert.equal(existsSync(importedIgnore), false);
 
   assert.deepEqual(readFileSync(join(source, 'clapgrid.sqlite')), original);
   await assert.rejects(cli('--source', source, '--confirm-idle'), /目标已有/);
   renameSync(source, join(root, 'original-kept'));
   const imported = JSON.parse((await runtime('open')).stdout);
   try {
+    assert.equal(readFileSync(importedIgnore, 'utf8'), '*\n');
     const status = await (await fetch(`${imported.url}/api/status`)).json();
     assert.notEqual(status.snapshot.project.id, originalId);
     const client = new Client({ name: 'import-regression', version: '1.0.0' });
