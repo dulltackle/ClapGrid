@@ -99,16 +99,20 @@ export type ExportIssue = { segmentId?: string; order?: number; field: 'project'
 export type ExportSegmentBoundary = { order: number; segmentId: string; start: number; duration: number; visualStart: number };
 export type ExportLoudness = { integratedLufs: number; truePeakDbtp: number; rangeLu: number };
 export type ExportBlackInterval = { start: number; end: number };
+export const exportFileCleanedMessage = '文件已清理';
 export type ExportTask = {
   id: string; createdAt: string; finishedAt?: string;
-  preview?: { segmentId: string; input: string; subtitleIssue?: string };
+  preview?: { segmentId: string; input: string; subtitleIssue?: string; storage?: 'previews' };
   current?: boolean;
   state: 'accepted' | 'validating' | 'rendering' | 'cleaning' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
   message: string; completed: number; total: number; segmentId?: string;
   issues: ExportIssue[]; warnings: ExportIssue[];
   segmentBoundaries?: ExportSegmentBoundary[];
+  renderedCaches?: Record<string, string[]>;
   technicalChecks?: { loudnessBefore: ExportLoudness; loudnessAfter: ExportLoudness; blackIntervals: ExportBlackInterval[] };
   output?: { path: string; url: string; previewUrl?: string };
+  outputStatus?: 'cleaned';
+  outputMessage?: string;
 };
 export type ExportTasksStatus = { locked: boolean; tasks: ExportTask[] };
 

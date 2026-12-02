@@ -1,20 +1,36 @@
 // 管理单次导出的素材副本、工作目录、成片与预览的发布和清理。
 // 导出任务负责进度、终态保存和释放占用。成功状态落盘后才开放成片读取。
-import { constants } from 'node:fs';
+import { constants, lstatSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExportTask } from '../shared/contracts.js';
+import { exportFileCleanedMessage, type ExportTask } from '../shared/contracts.js';
 import { verifyMedia } from './video-media.js';
 
-type Identity = Pick<ExportTask, 'id' | 'createdAt'>;
+type Identity = Pick<ExportTask, 'id' | 'createdAt' | 'preview'>;
+
+export class ExportFileCleanedError extends Error {
+  constructor() { super(exportFileCleanedMessage); }
+}
+
+export function latestSuccessfulPreviews(tasks: ExportTask[]) {
+  const latest = new Map<string, string>();
+  for (const task of tasks) {
+    if (task.state === 'succeeded' && task.preview) latest.set(task.preview.segmentId, task.id);
+  }
+  return latest;
+}
 
 export function exportFiles(project: { directory: string; mediaDirectory: string }, verify: () => void) {
-  const directory = join(project.directory, 'exports');
-  const paths = (task: Identity) => ({
-    workspace: join(directory, `.work-${task.id}`),
-    file: join(directory, `${task.createdAt.replace(/[:.]/g, '-')}-${task.id}.mp4`),
-    preview: join(project.mediaDirectory, `${task.id}.export.webm`),
-  });
+  const paths = (task: Identity) => {
+    if (!/^[a-f0-9-]{36}$/.test(task.id) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(task.createdAt)) throw new Error('导出任务文件身份无效');
+    const directory = join(project.directory, task.preview?.storage === 'previews' ? 'previews' : 'exports');
+    return {
+      directory,
+      workspace: join(directory, `.work-${task.id}`),
+      file: join(directory, `${task.createdAt.replace(/[:.]/g, '-')}-${task.id}.mp4`),
+      preview: join(project.mediaDirectory, `${task.id}.export.webm`),
+    };
+  };
   const removeWork = async (path: string) => {
     verify(); await fs.rm(path, { recursive: true, force: true });
   };
@@ -29,7 +45,7 @@ export function exportFiles(project: { directory: string; mediaDirectory: string
       return {
         async prepare() {
           signal.throwIfAborted(); verify();
-          await fs.mkdir(directory, { recursive: true });
+          await fs.mkdir(target.directory, { recursive: true });
           signal.throwIfAborted(); verify();
           await fs.mkdir(target.workspace);
           return target.workspace;
@@ -68,6 +84,13 @@ export function exportFiles(project: { directory: string; mediaDirectory: string
       const target = paths(task);
       await removeWork(target.workspace);
       await removePublished([target.file, target.preview]);
+    },
+    async removePreview(task: Identity) {
+      const target = paths(task);
+      await removePublished([target.file, target.preview]);
+    },
+    previewMissing(task: Identity) {
+      return !lstatSync(paths(task).file, { throwIfNoEntry: false });
     },
     read(task: Identity, kind: 'file' | 'preview') {
       verify(); const path = paths(task)[kind]; verifyMedia(path); return path;

@@ -5,7 +5,7 @@ import { renderCachedPage } from './page-render-cache.js';
 import { pageStore } from './pages.js';
 import { styleStore } from './styles.mjs';
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { ExportSegmentBoundary, ExportSettings, ExportTask, Segment, SpeechTimestamp, VisualPlan } from '../shared/contracts.js';
 import { exportEncodingArguments } from './export-media.js';
 import { checkExport, measureExportAudio } from './export-checks.js';
@@ -24,7 +24,7 @@ export async function prepareExportAudio(source: string, directory: string, inde
   return { audio, duration };
 }
 
-export async function renderExportSegment(input: RenderSegment, settings: ExportSettings, directory: string, index: number, signal: AbortSignal) {
+export async function renderExportSegment(input: RenderSegment, settings: ExportSettings, directory: string, index: number, taskId: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const { projectDirectory, styleId } = input;
   if (styleId) styleStore(projectDirectory).read(styleId);
@@ -54,7 +54,7 @@ export async function renderExportSegment(input: RenderSegment, settings: Export
         return [id, { path: source.path, mime: input.assetMimes?.[id] ?? 'application/octet-stream' }];
       }));
       const identities = Object.fromEntries(await Promise.all(Object.entries(assets).map(async ([id, { path, mime }]) => [id, await assetIdentity(path, mime)])));
-      const path = await renderCachedPage({ projectDirectory, styleId, pageId: layer.pageId, assets, ...pageGeometry(layer), duration: layer.to - layer.from, fps: settings.fps, transparent: layer.role === 'overlay', output }, identities, config, signal);
+      const path = await renderCachedPage({ projectDirectory, styleId, pageId: layer.pageId, assets, ...pageGeometry(layer), duration: layer.to - layer.from, fps: settings.fps, transparent: layer.role === 'overlay', output }, identities, config, taskId, signal);
       sources.push({ path, rendered: true }); continue;
     }
     const source = input.videos.find(video => video.assetId === layer.assetId);
@@ -76,13 +76,14 @@ export async function renderExportSegment(input: RenderSegment, settings: Export
       projectDirectory, styleId, subtitleText: input.segment.text, assets: {}, width: 1920, height: 1080,
       subtitleWords: input.timestamps?.map(({ word, startTime, endTime }) => ({ text: word, start: startTime, end: endTime })) ?? [],
       duration: input.duration, fps: settings.fps, transparent: true, output,
-    }, {}, join(directory, `subtitle-${index}.json`), signal);
+    }, {}, join(directory, `subtitle-${index}.json`), taskId, signal);
     filters.push(`[${visual}][${sources.length}:v:0]overlay=eof_action=pass:repeatlast=0[out]`);
     sources.push({ path, rendered: true });
   } else filters.push(`[${visual}]null[out]`);
   await mediaProcess('ffmpeg', ['-v', 'error', '-nostdin', '-xerror', '-filter_complex_threads', '1', ...sources.flatMap(source => [...localInput, ...(source.rendered ? ['-format_whitelist', 'matroska,webm'] : []), ...(source.kind === 'image' ? ['-loop', '1', '-framerate', String(settings.fps)] : []), '-i', source.path]),
     ...localInput, '-i', input.audio, '-map', '[out]', '-map', `${sources.length}:a:0`, '-filter_complex', filters.join(';'), '-t', String(input.duration),
     '-c:v', 'ffv1', '-level', '3', '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'pcm_s16le', '-f', 'matroska', `clip-${index}.mkv`], { cwd: directory, signal });
+  return [...new Set(sources.filter(source => source.rendered).map(source => basename(source.path)))];
 }
 
 export async function assembleExport(segments: RenderSegment[], settings: ExportSettings, directory: string, signal: AbortSignal, checks?: { backgroundMusic?: string; onVerifying: () => void }): Promise<{ path: string; segmentBoundaries: ExportSegmentBoundary[]; technicalChecks?: ExportTask['technicalChecks'] }> {

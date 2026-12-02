@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { test, expect } from './helpers/media-project.js';
-import { queryVisualContext, importVideo, queryExports, queryExportSettings, querySpeech, saveExportSettings, submitSpeech } from '../src/shared/client.js';
+import { queryVisualContext, importVideo, previewSegment, queryVisualPreviews, queryExports, queryExportSettings, querySpeech, saveExportSettings, submitSpeech } from '../src/shared/client.js';
 
 for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360 }]) test(`全片导出错误跨任务详情及连接恢复持续可见 ${viewport.width}`, async ({ page, project }) => {
   await selectTestStyle(project.url);
@@ -111,6 +111,41 @@ test('只有成功的全片导出任务显示成片响度，并区分全片和�
 
 import { submitExport } from '../src/shared/client.js';
 import { holdResponse } from './helpers/response-gate.js';
+
+test('已打开的片段合成预览被替换后，面板显示文件已清理', async ({ page, project, mediaFiles }, testInfo) => {
+  test.slow();
+  const [id] = await project.seed(['片段合成']);
+  const { asset } = await importVideo(project.url, mediaFiles.video);
+  const expected = (await project.status()).snapshot.segments[0]!;
+  await project.modify({ changes: [{ kind: 'materials', expected, assetIds: [asset.id] }] });
+  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
+  const { segment, duration } = await queryVisualContext(project.url, id!);
+  await project.modify({ changes: [{ kind: 'composition', expected: segment, plan: { duration, layers: [
+    { assetId: asset.id, role: 'background', from: 0, to: duration, start: 0, x: 0, y: 0, width: 1, height: 1, z: 0 },
+  ] } }] });
+  const generate = async () => {
+    const task = await previewSegment(project.url, id!);
+    await expect.poll(async () => {
+      const status = await queryVisualPreviews(project.url);
+      return !status.locked && status.tasks.find(item => item.id === task.id)?.state;
+    }, { timeout: 30000 }).toBe('succeeded');
+  };
+  await generate();
+  await page.goto(project.url);
+  await page.getByRole('button', { name: '播放片段 1 合成预览，已就绪' }).click();
+  const player = page.getByRole('dialog', { name: '片段合成预览' });
+  await expect(player.locator('video')).toBeVisible();
+  await generate();
+  await expect(player.getByRole('status')).toHaveText('文件已清理');
+  await expect(player.locator('video')).toHaveCount(0);
+  await testInfo.attach('文件已清理', { body: await player.screenshot(), contentType: 'image/png' });
+  await player.getByRole('button', { name: '关闭预览' }).click();
+  await page.getByRole('button', { name: '更多', exact: true }).click();
+  await page.getByRole('button', { name: '任务记录', exact: true }).click();
+  const history = page.getByRole('region', { name: '已完成片段合成' });
+  await expect(history.getByText('文件已清理', { exact: true })).toBeVisible();
+});
 
 test('取消错误跨详情和连接恢复保留，重试期间禁用并在成功后清除', async ({ page, project }) => {
   await selectTestStyle(project.url);

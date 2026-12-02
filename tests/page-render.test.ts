@@ -153,13 +153,24 @@ test('页面声明的本句素材计入编排覆盖，并通过固定原件地�
 
 for (const mode of ['cancel', 'crash'] as const) {
   test(`页面渲染中${mode === 'cancel' ? '取消' : '服务崩溃'}后浏览器与临时文件退出，重开可取得媒体锁`, async ({ createDirectory, execBytes, startService, command, ownProcess }) => {
-    const { readdirSync, readFileSync } = await import('node:fs');
+    const { existsSync, readdirSync, readFileSync } = await import('node:fs');
     const { pathToFileURL } = await import('node:url');
     const { resolve } = await import('node:path');
     const { processIdentity, rememberDescendants, ownerAlive } = await import(new URL('./helpers/product-process.mjs', import.meta.url).href);
     const p = await pageProject({ createDirectory, execBytes, startService });
+    const previousPage = await p.importPage("window.render=()=>{document.body.style.background='red'};window.READY=true");
+    await p.save([fullPage(previousPage, p.duration)]);
+    const previous = await p.task();
+    expect(previous.state).toBe('succeeded');
+    const cache = join(p.options.projectDirectory, '.cache', 'rendered-layers');
+    const cached = readdirSync(cache).sort();
+    const previewDirectory = join(p.options.projectDirectory, 'previews');
+    const previewFiles = readdirSync(previewDirectory).sort();
+    const media = join(p.options.projectDirectory, 'media');
+    const mediaFiles = readdirSync(media).sort();
+    const nextPage = await p.importPage("window.render=()=>{document.body.style.background='blue'};window.READY=true");
     const pageId = await p.importPage(`window.render=t=>new Promise(()=>{});window.READY=true`);
-    await p.save([fullPage(pageId, p.duration)]);
+    await p.save([fullPage(nextPage, p.duration), { ...fullPage(pageId, p.duration), role: 'overlay', z: 1 }]);
     let url = p.service.url;
     let parent = processIdentity(process.pid);
     let running: ReturnType<typeof command> | undefined;
@@ -179,7 +190,8 @@ for (const mode of ['cancel', 'crash'] as const) {
       rememberDescendants(owners);
       browsers = [...owners.values()].filter(owner => {
         try { return readFileSync(`/proc/${owner.pid}/comm`, 'utf8').startsWith('chrome-headless'); } catch { return false; }
-      }); const encoding = [...owners.values()].some(owner => { try { return readFileSync(`/proc/${owner.pid}/comm`, 'utf8').trim() === 'ffmpeg'; } catch { return false; } }); return encoding ? browsers.length : 0;
+      }); const encoding = [...owners.values()].some(owner => { try { return readFileSync(`/proc/${owner.pid}/comm`, 'utf8').trim() === 'ffmpeg'; } catch { return false; } });
+      return encoding && existsSync(join(cache, `.work-${task.id}`)) ? browsers.length : 0;
     }, { timeout: 20000 }).toBeGreaterThan(0);
     for (const owner of [...owners.values()].filter(owner => owner.pid !== process.pid)) ownProcess(() => owner);
     if (mode === 'cancel') {
@@ -194,7 +206,9 @@ for (const mode of ['cancel', 'crash'] as const) {
     await expect.poll(() => browsers.every(owner => ownerAlive(owner) === false), { timeout: 10000 }).toBe(true);
     const reopened = await startService(p.options);
     await expect.poll(async () => (await fetch(reopened.url + '/api/visual-previews').then(r => r.json())).tasks.find((t: any) => t.id === task.id).state).toBe(mode === 'cancel' ? 'cancelled' : 'interrupted');
-    expect(readdirSync(join(p.root, 'project', 'exports')).filter(name => name.startsWith('.work-'))).toEqual([]);
+    expect(readdirSync(previewDirectory).sort()).toEqual(previewFiles);
+    expect(readdirSync(media).sort()).toEqual(mediaFiles);
+    expect(readdirSync(cache).sort()).toEqual(cached);
     expect((await fetch(reopened.url + '/api/status').then(r => r.json())).taskLocked).toBe(false);
     if (running) await running;
   }, 60000);

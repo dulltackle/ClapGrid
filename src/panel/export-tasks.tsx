@@ -53,11 +53,12 @@ export const isTaskProblem = (task: ExportTask) => task.state === 'failed' || ta
 
 function formatLoudnessValue(value: number) { return value.toFixed(1).replace('-', '−'); }
 
-export function TaskDetails({ progress, speechProblems, exportProblems, exportTasks, segments, cancel, cancelBusy, errors, retry, retryReason }: {
+export function TaskDetails({ progress, speechProblems, exportProblems, exportTasks, visualPreviews, segments, cancel, cancelBusy, errors, retry, retryReason }: {
   progress: Progress[];
   speechProblems: { task: SpeechTask; segment: Segment }[];
   exportProblems: ExportTask[];
   exportTasks: ExportTask[];
+  visualPreviews: ExportTask[];
   segments: Segment[];
   cancel: (id: string) => void;
   cancelBusy: boolean;
@@ -66,7 +67,8 @@ export function TaskDetails({ progress, speechProblems, exportProblems, exportTa
   retryReason: (segment: Segment) => string;
 }) {
   const completed = exportTasks.filter(task => task.state === 'succeeded' && task.output).reverse();
-  if (!errors.length && !progress.length && !speechProblems.length && !exportProblems.length && !completed.length) return <p className="m-0 text-muted-foreground">暂无任务记录</p>;
+  const completedPreviews = visualPreviews.filter(task => task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).reverse();
+  if (!errors.length && !progress.length && !speechProblems.length && !exportProblems.length && !completed.length && !completedPreviews.length) return <p className="m-0 text-muted-foreground">暂无任务记录</p>;
   return <>
     {progress.length > 0 && <section aria-label="进行中" className="space-y-2">
       <h3 className="m-0 text-sm font-semibold">进行中</h3>
@@ -106,6 +108,19 @@ export function TaskDetails({ progress, speechProblems, exportProblems, exportTa
         {task.warnings.length > 0 && <ul aria-label="导出警告" className="my-2 list-disc pl-5 text-muted-foreground">{task.warnings.map((issue, index) => <li key={index}>{issue.order === undefined ? '全片' : `片段 ${issue.order}`}：{issue.message}</li>)}</ul>}
         {task.output && <p><a className="text-primary underline underline-offset-2" href={task.output.previewUrl ?? task.output.url} target="_blank" rel="noreferrer">打开成片</a> · <a className="text-primary underline underline-offset-2" href={task.output.url} download>下载 MP4 原片</a><small className="text-xs text-muted-foreground">（浏览器播放使用兼容预览）</small></p>}
       </details>)}
+    </section>}
+    {completedPreviews.length > 0 && <section aria-label="已完成片段合成" className="space-y-2">
+      <h3 className="m-0 text-sm font-semibold">已完成片段合成</h3>
+      {completedPreviews.map(task => {
+        const order = segments.find(segment => segment.id === task.preview?.segmentId)?.order ?? task.segmentBoundaries?.[0]?.order;
+        return <article key={task.id} className="space-y-1 rounded-md border border-solid border-input p-2">
+          <h4 className="m-0 text-sm font-medium">{order === undefined ? '片段' : `片段 ${order}`}合成 · {new Date(task.createdAt).toLocaleString()}</h4>
+          <p className="m-0">{task.outputMessage ?? (task.current ? task.message : '预览待更新')}</p>
+          {task.warnings.length > 0 && <ul aria-label="合成警告" className="m-0 list-disc pl-5 text-muted-foreground">
+            {task.warnings.map((warning, index) => <li key={index}>{warning.message}</li>)}
+          </ul>}
+        </article>;
+      })}
     </section>}
   </>;
 }

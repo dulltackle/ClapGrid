@@ -14,6 +14,7 @@ import { readFileSync, readdirSync, openSync, fstatSync, createReadStream, const
 import { dirname, extname, join } from 'node:path';
 import { claimProjectService } from '../business/service-ownership.js';
 import { openBusiness } from '../business/index.js';
+import { ExportFileCleanedError } from '../business/export-files.js';
 import { setBackgroundMusicSchema } from '../shared/contracts.js';
 import { checkPageSchema, pageFramesSchema, contactSheetSchema, importPageSchema, setProjectStyleSchema, submitExportSchema, exportTaskRequestSchema, renameMaterialSchema, importMaterialSchema, importVideoSchema, addSegmentSchema, editSegmentSchema, batchSchema, segmentQuerySchema, selectionSchema, scopedOperationSchema, type ServiceStatus } from '../shared/contracts.js';
 
@@ -320,7 +321,7 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
           } else if (path === '/api/visual-previews/submit') { json(business.submitPreview(z.object({ segmentId: z.uuid() }).strict().parse(input).segmentId)); }
           else if (path.endsWith('/submit')) { submitExportSchema.parse(input); json(business.submitExport()); }
           else { json(business.cancelExport(exportTaskRequestSchema.parse(input).taskId)); }
-        } catch (error) { if (!response.destroyed) reject(400, error instanceof Error ? error.message : '导出请求未受理'); }
+        } catch (error) { if (!response.destroyed) reject(error instanceof ExportFileCleanedError ? 410 : 400, error instanceof Error ? error.message : '导出请求未受理'); }
         finally { clearTimeout(timeout); }
         return;
       }
@@ -500,7 +501,11 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
           stream.on('error', () => response.destroy());
           response.on('close', () => stream.destroy());
           stream.pipe(response);
-        } catch { if (!response.headersSent) reject(404, '素材不可读取'); else response.destroy(); }
+        } catch (error) {
+          if (response.headersSent) response.destroy();
+          else if (error instanceof ExportFileCleanedError) reject(410, error.message);
+          else reject(404, '素材不可读取');
+        }
         finally { if (descriptor !== undefined) closeSync(descriptor); }
       } else if (path === '/api/project-style/poster') {
         try {
