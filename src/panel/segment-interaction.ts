@@ -122,14 +122,19 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
     }
   }, [connectionError]);
 
-  const acquire = (target: Target) => {
+  const acquire = (target: Target, newSegment?: Draft) => {
+    const waiting = () => {
+      const value = current.current;
+      if (newSegment) return !value && target.focus?.valid() ? newSegment : undefined;
+      return value?.target === target && value.phase === 'waiting' ? value : undefined;
+    };
     return queueLease(async () => {
-      if (current.current?.target !== target || current.current.phase !== 'waiting') return;
+      if (!waiting()) return;
       let rejected: Error | undefined;
       let conflict = false;
       await editing.begin('segments', next => {
-        const value = current.current;
-        if (value?.target !== target || value.phase !== 'waiting') throw new Error('编辑已取消');
+        const value = waiting();
+        if (!value) throw new Error('编辑已取消');
         const segment = next.snapshot.segments.find(item => item.id === value.id);
         if (next.snapshot.project.id !== target.projectId || !segment || segment.text !== value.base) {
           conflict = true;
@@ -138,7 +143,9 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
         }
         ownedSnapshot.current = next;
         focus.acceptGridUpdate(() => {
-          latest.current.accept(next); update({ ...value, phase: 'ready', problem: undefined });
+          latest.current.accept(next);
+          if (newSegment) setNotice('');
+          update({ ...value, phase: 'ready', problem: undefined });
         });
       }, () => {
         const value = current.current;
@@ -146,9 +153,10 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
           draftFailed(target, new Error('编辑连接已断开，请重新保存或放弃。'));
         }
       }, cause => { rejected = cause; });
-      if (rejected) draftFailed(target, connectionFailure(rejected), conflict || bindingLost(rejected));
-      else if (current.current?.target === target && current.current.phase === 'waiting') {
-        draftFailed(target, new Error('项目正在处理其他操作，请重新保存或放弃。'));
+      if (waiting()) {
+        const cause = rejected ?? new Error('项目正在处理其他操作，请重新保存或放弃。');
+        if (newSegment) failed(connectionFailure(cause));
+        else draftFailed(target, connectionFailure(cause), conflict || bindingLost(cause));
       }
       void savePending();
     });
@@ -160,15 +168,17 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
     return latest.current.canEdit() && ((!state.busy && !state.editing) || inlineSession)
       && (!status?.modification || status === ownedSnapshot.current);
   };
-  const begin = async (id: string, requested = navigation.intent()) => {
+  const begin = async (id: string, requested = navigation.intent(), { waitForGrant = false } = {}) => {
     if (current.current || !latest.current.canEdit() || !requested.valid()) return;
     const snapshot = latest.current.status?.snapshot;
     const segment = grid()?.getRowNode(id)?.data;
     if (!snapshot || !segment) return;
     const target: Target = { projectId: snapshot.project.id, focus: requested };
+    const value: Draft = { target, id, segment, base: segment.text, text: segment.text, phase: 'waiting', composing: false };
+    if (waitForGrant) return acquire(target, value);
     flushSync(() => {
       setNotice(''); setReleasing(false);
-      update({ target, id, segment, base: segment.text, text: segment.text, phase: 'waiting', composing: false });
+      update(value);
     });
     acquire(target);
   };

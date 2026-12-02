@@ -320,7 +320,7 @@ export function App() {
   const [navigation] = useState(() => segmentNavigation({
     grid: () => grid.current, editing, focus: focusReturns,
     clearSearch: () => flushSync(() => { setQuery(''); setCurrentMatch(null); setSearchOpen(false); }),
-    inline: (id, intent) => navigationView.current!.begin(id, intent), failed,
+    inline: (id, intent) => navigationView.current!.begin(id, intent, { waitForGrant: true }), failed,
   }));
   useEffect(() => () => navigation.dispose(), [navigation]);
   const segmentDetail = useSegmentInteraction({ editing, status, accept: setStatus, acceptSpeech: setSpeech, failed, navigation, focus: focusReturns, grid: () => grid.current,
@@ -470,7 +470,10 @@ export function App() {
     const refresh = () => editing.refresh(
       () => Promise.all([queryStatus(panelServiceUrl()), querySpeech(panelServiceUrl()), queryVisualPreviews(panelServiceUrl())]),
       ([next, nextSpeech, previews]) => { setStatus(next); setSpeech(nextSpeech); setVisualPreviews(previews.tasks); setError(''); setServiceConnectionError(undefined); },
-      cause => { setServiceConnectionError(cause); setError(`服务连接失败：${cause.message}。请关闭重开 ClapGrid 并核对当前工作空间。`); },
+      cause => {
+        setStatus(previous => navigationView.current?.draft ? previous : undefined);
+        setServiceConnectionError(cause); setError(`服务连接失败：${cause.message}。请关闭重开 ClapGrid 并核对当前工作空间。`);
+      },
     );
     void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 1000);
