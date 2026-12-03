@@ -1,5 +1,5 @@
 import { inspectPages } from './page-inspection.js';
-import { type CheckPage, type PageFrames, type SpeechTimestamp } from '../shared/contracts.js';
+import { type CheckPage, type PageFrames, type Segment, type SpeechTimestamp } from '../shared/contracts.js';
 import { styleStore } from './styles.mjs';
 import { pageStore } from './pages.js';
 import { layerAssets } from '../shared/contracts.js';
@@ -20,7 +20,11 @@ import { prepareMaterial, prepareVideo, validateImage, validateVideo, mediaPath,
 import { importVideoSchema, importMaterialSchema, renameMaterialSchema, type ImportMaterial, type RenameMaterial, type ImportVideo } from '../shared/contracts.js';
 import { ensureProjectGitIgnore, projectFormatVersion, projectPaths } from './project-paths.js';
 import { DatabaseSync } from 'node:sqlite';
-import { segmentMaterials, visualPlanSchema, addSegmentSchema, editSegmentSchema, snapshotSchema, type Snapshot, batchSchema, type Batch, type ChangeResult, scopeSchema, selectionSchema, scopedOperationSchema, type SegmentScope, type ScopedOperation, type SegmentQueryResult } from '../shared/contracts.js';
+import { segmentMaterials, addSegmentSchema, editSegmentSchema, snapshotSchema, type Snapshot, batchSchema, type Batch, type ChangeResult, scopeSchema, selectionSchema, scopedOperationSchema, type SegmentScope, type ScopedOperation, type SegmentQueryResult } from '../shared/contracts.js';
+
+function segmentTimestamps(timestamps: SpeechTimestamp[] | undefined, pause: number) {
+  return pause ? timestamps?.map(word => ({ ...word, startTime: word.startTime + pause, endTime: word.endTime + pause })) : timestamps;
+}
 
 /** HTTP 和未来业务操作的唯一业务入口；数据库不向适配层开放。 */
 export function openBusiness(directory: string, speechRuntime: SpeechRuntime = { key: () => '', configPath: '.env' }, verifyRuntime: () => void = () => {}) {
@@ -39,9 +43,12 @@ export function openBusiness(directory: string, speechRuntime: SpeechRuntime = {
 }
 
 function initializeBusiness(db: DatabaseSync, { projectDirectory, database, mediaDirectory }: ReturnType<typeof projectPaths>, speechRuntime: SpeechRuntime, verify: () => void) {
+  db.exec('PRAGMA busy_timeout = 1000; PRAGMA synchronous = FULL;');
+  const version = Number(db.prepare('PRAGMA user_version').get()?.user_version);
+  if (version > projectFormatVersion) throw new Error('项目格式更新，请升级 ClapGrid');
+  // 旧版通过数据库文件头判断兼容性，升级必须直接提交到主文件。
+  if (version > 0 && version < projectFormatVersion) db.exec('PRAGMA journal_mode = DELETE');
   db.exec(`
-    PRAGMA busy_timeout = 1000;
-    PRAGMA synchronous = FULL;
     BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS project_style (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS export_settings (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value TEXT NOT NULL);
@@ -49,7 +56,9 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
     CREATE TABLE IF NOT EXISTS segments (
       id TEXT PRIMARY KEY,
       position INTEGER NOT NULL UNIQUE CHECK (position > 0),
-      text TEXT NOT NULL
+      text TEXT NOT NULL,
+      pause REAL NOT NULL DEFAULT 0,
+      pause_revision INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS video_assets (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, duration REAL NOT NULL
@@ -69,8 +78,11 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       created_at TEXT NOT NULL
     );
   `);
-  // 与建表、格式升级共享写事务，重复打开时不会再次删除列。
-  if (db.prepare('PRAGMA table_info(segments)').all().some(column => column.name === 'visual_note')) {
+  const segmentColumns = db.prepare('PRAGMA table_info(segments)').all();
+  if (!segmentColumns.some(column => column.name === 'pause')) {
+    db.exec('ALTER TABLE segments ADD COLUMN pause REAL NOT NULL DEFAULT 0; ALTER TABLE segments ADD COLUMN pause_revision INTEGER NOT NULL DEFAULT 0');
+  }
+  if (segmentColumns.some(column => column.name === 'visual_note')) {
     db.exec('ALTER TABLE segments DROP COLUMN visual_note');
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'export_tasks'").get()) {
       // 旧预览的输入快照也含说明。保留任务与产物，只清掉用于判断当前性的旧输入。
@@ -93,7 +105,7 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       exportSettings: getExportSettings(),
       backgroundMusic: getBackgroundMusic(),
       projectStyle: getProjectStyle(),
-      segments: db.prepare('SELECT id, ROW_NUMBER() OVER (ORDER BY position) AS "order", text FROM segments ORDER BY position').all().map(segment => {
+      segments: db.prepare('SELECT id, ROW_NUMBER() OVER (ORDER BY position) AS "order", text, pause, pause_revision AS pauseRevision FROM segments ORDER BY position').all().map(({ pauseRevision, ...segment }) => {
         const video = db.prepare('SELECT asset_id AS assetId, start FROM segment_video WHERE segment_id = ?').get(segment.id!);
         const additionalVideos = db.prepare('SELECT asset_id AS assetId, start FROM segment_additional_videos WHERE segment_id = ? ORDER BY position').all(segment.id!);
         const legacy = { ...segment, video: video ?? null, ...(additionalVideos.length ? { additionalVideos } : {}) };
@@ -101,7 +113,7 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
         if (!visuals) return legacy;
         const materials = JSON.parse(String(visuals.materials));
         // 文案变化使配音和预览过时；时长一致时保留现有画面编排。
-        const visualVersion = createHash('sha256').update(JSON.stringify({ materials })).digest('hex');
+        const visualVersion = createHash('sha256').update(JSON.stringify({ materials, ...(pauseRevision && { pause: segment.pause, pauseRevision }) })).digest('hex');
         return { ...legacy, materials, visualVersion, ...(visuals.composition ? { composition: JSON.parse(String(visuals.composition)) } : {}) };
       }),
       assets: [...db.prepare('SELECT id, name, duration FROM video_assets ORDER BY rowid').all(), ...db.prepare('SELECT value FROM visual_assets ORDER BY rowid').all().map(row => JSON.parse(String(row.value)))],
@@ -341,10 +353,13 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       const snapshot = getSnapshot(); const segment = snapshot.segments.find(segment => segment.id === segmentId);
       if (!segment) throw new Error('口播片段不存在');
       const audio = speech.getCurrentSpeech(segmentId);
-      const duration = await decodedSpeechDuration(audio.path, signal);
+      const speechDuration = await decodedSpeechDuration(audio.path, signal);
+      const { pause, composition, visualVersion } = segment;
+      const duration = pause + speechDuration;
       const latest = getSnapshot().segments.find(item => item.id === segmentId);
       if ((getProjectStyle()?.styleId ?? null) !== (snapshot.projectStyle?.styleId ?? null) || JSON.stringify(latest) !== JSON.stringify(segment) || speech.getCurrentSpeechAudio(segmentId) !== audio.path) throw new Error('制作输入已变化，请重新查询');
-      return { projectStyle: snapshot.projectStyle, page: { canvas: { width: 1920, height: 1080 }, fps: snapshot.exportSettings.fps, assetUrls: Object.fromEntries(segmentMaterials(segment).map(id => [id, `/assets/${id}`])), limits: { files: 256, bytes: 33554432 }, readyTimeoutSeconds: 120, style: { moduleUrl: '/style/lib/', importTool: 'clapgrid_import_style', setTool: 'clapgrid_set_project_style', limits: { files: 256, bytes: 33554432 } } }, segment, assets: snapshot.assets.filter(asset => segmentMaterials(segment).includes(asset.id)), duration, timestamps: audio.timestamps ?? null, compositionCurrent: !!segment.composition && segment.composition.inputVersion === segment.visualVersion };
+      return { projectStyle: snapshot.projectStyle, page: { canvas: { width: 1920, height: 1080 }, fps: snapshot.exportSettings.fps, assetUrls: Object.fromEntries(segmentMaterials(segment).map(id => [id, `/assets/${id}`])), limits: { files: 256, bytes: 33554432 }, readyTimeoutSeconds: 120, style: { moduleUrl: '/style/lib/', importTool: 'clapgrid_import_style', setTool: 'clapgrid_set_project_style', limits: { files: 256, bytes: 33554432 } } }, segment, assets: snapshot.assets.filter(asset => segmentMaterials(segment).includes(asset.id)), duration, pause, speechDuration, timestamps: segmentTimestamps(audio.timestamps, pause) ?? null,
+        compositionCurrent: !!composition && composition.inputVersion === visualVersion && Math.abs(composition.duration - duration) <= 0.001 };
     },
     async inspectPage(input: CheckPage | PageFrames, signal: AbortSignal) {
       verify();
@@ -364,7 +379,7 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
         let timestamps: SpeechTimestamp[] | undefined;
         let speechIssue: string | undefined;
         if (!sampling) {
-          try { timestamps = speech.getCurrentSpeech(segment.id).timestamps; }
+          try { timestamps = segmentTimestamps(speech.getCurrentSpeech(segment.id).timestamps, segment.pause); }
           catch (error) { speechIssue = `无可用于对齐的配音：${(error as Error).message}`; }
         }
         return await inspectPages({ projectDirectory, segmentId: segment.id, text: segment.text, timestamps, speechIssue,
@@ -420,6 +435,10 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       const results: ChangeResult[] = [];
       // 同批删除造成的序号收缩不算外部变化，内容仍逐项重读核对。
       const submittedOrder = new Map(getSnapshot().segments.map(segment => [segment.id, segment.order]));
+      const matches = (current: Segment, expected: Segment) => current.text === expected.text && current.pause === expected.pause
+        && (submittedOrder.get(current.id) ?? current.order) === expected.order
+        && JSON.stringify([current.materials, current.composition, current.visualVersion, current.video, current.additionalVideos ?? []])
+          === JSON.stringify([expected.materials, expected.composition, expected.visualVersion, expected.video, expected.additionalVideos ?? []]);
       for (const [index, change] of changes.entries()) {
         await setImmediate();
         await access.verifyEdit(token);
@@ -427,11 +446,29 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
         try {
           // 每个目标都在持有修改权的事务内重新读取；比较与提交之间不让出执行权。
           let result: ChangeResult = { index, id, outcome: 'applied', message: '已完成' };
-          if (change.kind === 'video' || change.kind === 'videos') {
+          let compositionSpeech: string | undefined;
+          if (change.kind === 'video' || change.kind === 'videos' || change.kind === 'composition') {
             const current = getSnapshot().segments.find(segment => segment.id === id);
             if (!current) { results.push({ index, id, outcome: 'deleted', message: '口播片段已删除，已跳过' }); continue; }
-            if (JSON.stringify([current.materials, current.composition, current.visualVersion]) !== JSON.stringify([change.expected.materials, change.expected.composition, change.expected.visualVersion]) || JSON.stringify(current.video) !== JSON.stringify(change.expected.video) || JSON.stringify(current.additionalVideos ?? []) !== JSON.stringify(change.expected.additionalVideos ?? []) || current.text !== change.expected.text || (submittedOrder.get(current.id) ?? current.order) !== change.expected.order) {
+            if (!matches(current, change.expected)) {
               results.push({ index, id, outcome: 'changed', message: '目标内容已变化，请重新查询', current }); continue;
+            }
+            if (change.kind === 'composition') {
+              verify();
+              if (!current.visualVersion) throw new Error('请先确认本句画面素材');
+              const { plan } = change;
+              const materials = segmentMaterials(current);
+              if (plan.layers.some(layer => layerAssets(layer).some(id => !materials.includes(id)) || layer.to > plan.duration || layer.from >= layer.to || layer.x + layer.width > 1.000001 || layer.y + layer.height > 1.000001)) throw new Error('编排素材、空间或时间超出范围');
+              for (const layer of plan.layers) if (layer.kind === 'page') pageStore(projectDirectory).read(layer.pageId);
+              const background = plan.layers.filter(layer => layer.role === 'background');
+              if (!background.length || background.some(layer => layer.z !== 0) || plan.layers.some(layer => layer.role === 'overlay' && layer.z === 0)) throw new Error('背景应位于底层，叠加素材须位于背景之上');
+              const intervals = background.sort((a, b) => a.from - b.from); let end = 0;
+              for (const layer of intervals) { if (Math.abs(layer.from - end) > 0.00001) throw new Error('背景必须连续覆盖整句，不能重叠或缺失'); end = layer.to; }
+              if (Math.abs(end - plan.duration) > 0.00001 || materials.some(assetId => !plan.layers.some(layer => layerAssets(layer).includes(assetId)))) throw new Error('编排必须覆盖整句并使用本句全部素材');
+              compositionSpeech = speech.getCurrentSpeechAudio(current.id);
+              const duration = current.pause + await decodedSpeechDuration(compositionSpeech, access.editSignal(token));
+              if (Math.abs(plan.duration - duration) > 0.001) throw new Error(`编排时长 ${plan.duration} 秒与片段时长 ${duration} 秒不一致，请更新编排`);
+              await access.verifyEdit(token);
             }
           }
           const references = change.kind === 'videos' ? change.videos : change.kind === 'video' && change.assetId ? [{ assetId: change.assetId, start: change.start }] : [];
@@ -502,25 +539,19 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
             if (!current) {
               result = { index, id, outcome: 'deleted', message: '口播片段已删除，已跳过' }; return;
             }
-            if (JSON.stringify([current.materials, current.composition, current.visualVersion]) !== JSON.stringify([change.expected.materials, change.expected.composition, change.expected.visualVersion]) || JSON.stringify(current.video) !== JSON.stringify(change.expected.video) || JSON.stringify(current.additionalVideos ?? []) !== JSON.stringify(change.expected.additionalVideos ?? []) || current.text !== change.expected.text || (submittedOrder.get(current.id) ?? current.order) !== change.expected.order) {
+            if (!matches(current, change.expected)) {
               result = { index, id, outcome: 'changed', message: '目标内容已变化，请核对最新内容后重新提交', current }; return;
             }
             if (change.kind === 'edit') db.prepare('UPDATE segments SET text = ? WHERE id = ?').run(change.text, id!);
+            else if (change.kind === 'pause') {
+              if (current.pause !== change.seconds) db.prepare('UPDATE segments SET pause = ?, pause_revision = pause_revision + 1 WHERE id = ?').run(change.seconds, id!);
+            }
             else if (change.kind === 'materials') {
               if (new Set(change.assetIds).size !== change.assetIds.length || change.assetIds.some(assetId => !getSnapshot().assets.some(asset => asset.id === assetId))) throw new Error('素材不存在或重复');
               db.prepare('INSERT INTO segment_visuals VALUES (?, ?, NULL) ON CONFLICT(segment_id) DO UPDATE SET materials = excluded.materials').run(id!, JSON.stringify(change.assetIds));
             } else if (change.kind === 'composition') {
-              if (!current.visualVersion) throw new Error('请先确认本句画面素材');
-              const plan = visualPlanSchema.parse(change.plan);
-              const materials = segmentMaterials(current);
-              if (plan.layers.some(layer => layerAssets(layer).some(id => !materials.includes(id)) || layer.to > plan.duration || layer.from >= layer.to || layer.x + layer.width > 1.000001 || layer.y + layer.height > 1.000001)) throw new Error('编排素材、空间或时间超出范围');
-              for (const layer of plan.layers) if (layer.kind === 'page') pageStore(projectDirectory).read(layer.pageId);
-              const background = plan.layers.filter(layer => layer.role === 'background');
-              if (!background.length || background.some(layer => layer.z !== 0) || plan.layers.some(layer => layer.role === 'overlay' && layer.z === 0)) throw new Error('背景应位于底层，叠加素材须位于背景之上');
-              const intervals = background.sort((a, b) => a.from - b.from); let end = 0;
-              for (const layer of intervals) { if (Math.abs(layer.from - end) > 0.00001) throw new Error('背景必须连续覆盖整句，不能重叠或缺失'); end = layer.to; }
-              if (Math.abs(end - plan.duration) > 0.00001 || materials.some(assetId => !plan.layers.some(layer => layerAssets(layer).includes(assetId)))) throw new Error('编排必须覆盖整句并使用本句全部素材');
-              db.prepare('UPDATE segment_visuals SET composition = ? WHERE segment_id = ?').run(JSON.stringify({ ...plan, inputVersion: current.visualVersion }), id!);
+              if (speech.getCurrentSpeechAudio(current.id) !== compositionSpeech) throw new Error('配音已变化，请重新查询后编排');
+              db.prepare('UPDATE segment_visuals SET composition = ? WHERE segment_id = ?').run(JSON.stringify({ ...change.plan, inputVersion: current.visualVersion }), id!);
             } else if (change.kind === 'video' || change.kind === 'videos') {
               db.prepare('INSERT INTO segment_visuals VALUES (?, ?, NULL) ON CONFLICT(segment_id) DO UPDATE SET materials = excluded.materials, composition = NULL').run(id!, JSON.stringify([...new Set(references.map(reference => reference.assetId))]));
               db.prepare('DELETE FROM segment_video WHERE segment_id = ?').run(id!);

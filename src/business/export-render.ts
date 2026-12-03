@@ -12,7 +12,7 @@ import { checkExport, measureExportAudio } from './export-checks.js';
 import { mediaProcess } from './media-process.js';
 import { mixExportAudio } from './export-mix.js';
 
-export type RenderSegment = { segment: Segment; projectDirectory: string; styleId?: string; assetMimes?: Record<string, string>; videos: { path: string; start: number; assetId?: string; kind?: 'image' | 'video' }[]; plan?: VisualPlan; audio: string; duration: number; timestamps?: SpeechTimestamp[] };
+export type RenderSegment = { segment: Segment; projectDirectory: string; styleId?: string; assetMimes?: Record<string, string>; videos: { path: string; start: number; assetId?: string; kind?: 'image' | 'video' }[]; plan?: VisualPlan; audio: string; duration: number; speechDuration: number; timestamps?: SpeechTimestamp[] };
 const localInput = ['-protocol_whitelist', 'file,pipe'];
 
 export async function prepareExportAudio(source: string, directory: string, index: number, signal: AbortSignal) {
@@ -27,6 +27,7 @@ export async function prepareExportAudio(source: string, directory: string, inde
 export async function renderExportSegment(input: RenderSegment, settings: ExportSettings, directory: string, index: number, taskId: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const { projectDirectory, styleId } = input;
+  const { pause } = input.segment;
   if (styleId) styleStore(projectDirectory).read(styleId);
   const plan = input.plan;
   if (!plan && input.videos.length !== 1) throw new Error('请由 agent 保存明确画面编排，不能自动均分素材时长');
@@ -75,13 +76,16 @@ export async function renderExportSegment(input: RenderSegment, settings: Export
     const path = await renderCachedPage({
       projectDirectory, styleId, subtitleText: input.segment.text, assets: {}, width: 1920, height: 1080,
       subtitleWords: input.timestamps?.map(({ word, startTime, endTime }) => ({ text: word, start: startTime, end: endTime })) ?? [],
-      duration: input.duration, fps: settings.fps, transparent: true, output,
+      duration: input.speechDuration, fps: settings.fps, transparent: true, output,
     }, {}, join(directory, `subtitle-${index}.json`), taskId, signal);
-    filters.push(`[${visual}][${sources.length}:v:0]overlay=eof_action=pass:repeatlast=0[out]`);
+    const subtitle = pause ? 'delayedSubtitle' : `${sources.length}:v:0`;
+    if (pause) filters.push(`[${sources.length}:v:0]setpts=PTS+${pause}/TB[${subtitle}]`);
+    filters.push(`[${visual}][${subtitle}]overlay=eof_action=pass:repeatlast=0${pause ? `:enable='gte(t,${pause})'` : ''}[out]`);
     sources.push({ path, rendered: true });
   } else filters.push(`[${visual}]null[out]`);
   await mediaProcess('ffmpeg', ['-v', 'error', '-nostdin', '-xerror', '-filter_complex_threads', '1', ...sources.flatMap(source => [...localInput, ...(source.rendered ? ['-format_whitelist', 'matroska,webm'] : []), ...(source.kind === 'image' ? ['-loop', '1', '-framerate', String(settings.fps)] : []), '-i', source.path]),
-    ...localInput, '-i', input.audio, '-map', '[out]', '-map', `${sources.length}:a:0`, '-filter_complex', filters.join(';'), '-t', String(input.duration),
+    ...localInput, '-i', input.audio, '-map', '[out]', '-map', `${sources.length}:a:0`, '-filter_complex', filters.join(';'),
+    ...(pause ? ['-af', `adelay=${Math.round(pause * 1000)}`] : []), '-t', String(input.duration),
     '-c:v', 'ffv1', '-level', '3', '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'pcm_s16le', '-f', 'matroska', `clip-${index}.mkv`], { cwd: directory, signal });
   return [...new Set(sources.filter(source => source.rendered).map(source => basename(source.path)))];
 }
@@ -95,11 +99,14 @@ export async function assembleExport(segments: RenderSegment[], settings: Export
     start = Number((start + duration).toFixed(6));
     return boundary;
   });
-  // 时间轴以精确配音时长相接，不能使用按视频帧向上取整的容器时长。
+  // 时间轴以片段时长相接，不能使用按视频帧向上取整的容器时长。
   await writeFile(join(directory, 'clips.txt'), segmentBoundaries.map(({ duration }, index) => `file clip-${index}.mkv\nduration ${duration}`).join('\n'), { flag: 'wx' });
   signal.throwIfAborted();
   const input = ['-f', 'concat', '-safe', '1', '-i', 'clips.txt'];
-  const mix = checks?.backgroundMusic && await mixExportAudio(input, checks.backgroundMusic, directory, signal);
+  const mix = checks?.backgroundMusic && await mixExportAudio(input, checks.backgroundMusic, directory, signal, segments.flatMap(({ segment }, index) => {
+    const { start } = segmentBoundaries[index]!;
+    return segment.pause ? [{ start, end: start + segment.pause }] : [];
+  }));
   const measured = checks && await measureExportAudio(mix || input, directory, signal);
   const audioFilter = measured ? `asetpts=N/SR/TB,${measured.filter}` : 'asetpts=N/SR/TB';
   await mediaProcess('ffmpeg', ['-v', 'error', '-nostdin', '-xerror', ...input, ...(mix || []), '-map', '0:v:0', '-map', mix ? '1:a:0' : '0:a:0',

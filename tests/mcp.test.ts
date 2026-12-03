@@ -7,6 +7,47 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createBusinessMcp } from '../src/mcp/server.js';
+import type { Segment } from '../src/shared/contracts.js';
+
+test('MCP 设置开口前停顿，拒绝越界、超精度、旧快照和无修改权', async ({ createDirectory, openConnection, startService }) => {
+  const root = createDirectory(join(tmpdir(), 'clapgrid-mcp-pause-'));
+  writeFileSync(join(root, 'index.html'), 'ClapGrid');
+  const service = await startService({ projectDirectory: root, panelDirectory: root, port: 0 });
+  const mcp = openConnection(() => createBusinessMcp(service.url));
+  const client = openConnection(() => new Client({ name: '停顿测试', version: '1' }));
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await mcp.connect(b);
+  await client.connect(a);
+  const modify = (change: object) => client.callTool({ name: 'clapgrid_modify', arguments: { changes: [change] } });
+  const query = async () => {
+    const result = await client.callTool({ name: 'clapgrid_query_segments', arguments: { scope: { kind: 'all' } } });
+    return (result.structuredContent as { segments: Segment[] }).segments[0]!;
+  };
+
+  assert.notEqual((await modify({ kind: 'add', text: '准备开口' })).isError, true);
+  const original = await query();
+  assert.equal(original.pause, 0);
+  assert.notEqual((await modify({ kind: 'pause', expected: original, seconds: 5 })).isError, true);
+  const expected = await query();
+  assert.equal(expected.pause, 5);
+
+  for (const seconds of [-0.01, 5.01, 1.001]) {
+    const rejected = await modify({ kind: 'pause', expected, seconds });
+    assert.equal(rejected.isError, true);
+    assert.match(JSON.stringify(rejected.content), /最多两位小数/);
+  }
+  const stale = await modify({ kind: 'pause', expected: original, seconds: 1.29 });
+  assert.equal((stale.structuredContent as { summary: { changed: number } }).summary.changed, 1);
+  const session = await beginEdit(service.url);
+  const occupied = await modify({ kind: 'pause', expected, seconds: 1.29 });
+  assert.equal(occupied.isError, true);
+  assert.match(JSON.stringify(occupied.content), /用户正在编辑/);
+  await session.close();
+  assert.equal((await query()).pause, 5);
+
+  assert.notEqual((await modify({ kind: 'pause', expected, seconds: 1.29 })).isError, true);
+  assert.equal((await query()).pause, 1.29);
+});
 
 test('MCP 修改和查询与面板 HTTP 读取同一服务，服务离线时明确失败', async ({ createDirectory, openConnection, startService }) => {
   const root = createDirectory(join(tmpdir(), 'clapgrid-mcp-'));

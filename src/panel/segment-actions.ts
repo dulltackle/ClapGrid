@@ -20,7 +20,7 @@ export function segmentActions({ segment, segments, checkedIds = [], speech, rea
     editText: mutable('script'), associate: mutable('visual'), changeVisual: mutable('visual'),
     unlink: mutable('visual', segmentMaterials(segment).length ? '' : '尚未关联画面'), preview: action('visual', segmentMaterials(segment).length ? '' : '尚未关联画面'),
     generate: mutable('speech', pending ? '配音任务进行中，请等待完成' : !(draftText ?? segment.text).trim() ? '请先填写文案' : ''),
-    listen: action('speech', state.audio ? '' : '尚无可试听的配音'), history: action('speech'),
+    listen: action('speech', state.audio ? '' : '尚无可试听的配音'), history: action('speech'), pause: mutable('speech'),
     delete: mutable('row', targets.length ? '' : '没有可操作的口播片段', targets),
     insertBefore: mutable('row', insertReason, targets), insertAfter: mutable('row', insertReason, targets),
     deleteChecked: mutable('footer', checkedIds.length ? '' : '请先勾选口播片段', segments.filter(item => checkedIds.includes(item.id)).map(item => item.id)),

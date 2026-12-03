@@ -19,7 +19,7 @@ async function readExactly(file: FileHandle, buffer: Buffer, offset: number, len
   }
 }
 
-export async function mixExportAudio(input: string[], backgroundMusic: string, directory: string, signal: AbortSignal) {
+export async function mixExportAudio(input: string[], backgroundMusic: string, directory: string, signal: AbortSignal, pauses: { start: number; end: number }[]) {
   const speechPath = join(directory, 'export-speech.pcm');
   await mediaProcess('ffmpeg', ['-v', 'error', '-nostdin', '-xerror', ...input, '-map', '0:a:0',
     '-ar', String(sampleRate), '-ac', '1', '-c:a', 'pcm_s16le', '-f', 's16le', speechPath], { cwd: directory, signal });
@@ -40,11 +40,17 @@ export async function mixExportAudio(input: string[], backgroundMusic: string, d
     const mixedPath = join(directory, 'export-mix.pcm');
     const mixed = await openPcm(mixedPath, 'wx');
     const output = Buffer.alloc(blockSamples * 8);
-    const makeBlock = () => ({ voice: Buffer.alloc(blockSamples * 2), track: Buffer.alloc(blockSamples * 4), samples: 0, target: maxMusicGain });
+    const makeBlock = () => ({ voice: Buffer.alloc(blockSamples * 2), track: Buffer.alloc(blockSamples * 4), samples: 0, target: maxMusicGain, paused: false });
+    const pauseSamples = pauses.map(({ start, end }) => ({ start: Math.round(start * sampleRate), end: Math.round(end * sampleRate) }));
+    let pauseIndex = 0;
 
     async function readBlock(block: ReturnType<typeof makeBlock>, start: number) {
       signal.throwIfAborted();
-      const samples = Math.min(blockSamples, totalSamples - start);
+      while (pauseSamples[pauseIndex] && start >= pauseSamples[pauseIndex]!.end) pauseIndex++;
+      const pause = pauseSamples[pauseIndex];
+      block.paused = !!pause && start >= pause.start;
+      const limit = pause ? (block.paused ? pause.end : pause.start) : totalSamples;
+      const samples = Math.min(blockSamples, totalSamples - start, limit - start);
       block.samples = samples;
       if (!samples) { block.target = maxMusicGain; return; }
       await readExactly(speech, block.voice, 0, samples * 2, start * 2);
@@ -60,7 +66,7 @@ export async function mixExportAudio(input: string[], backgroundMusic: string, d
         voiceEnergy += block.voice.readInt16LE(i * 2) ** 2;
         musicEnergy += (block.track.readInt16LE(i * 4) ** 2 + block.track.readInt16LE(i * 4 + 2) ** 2) / 2;
       }
-      block.target = voiceEnergy >= samples * speechThreshold ** 2 && musicEnergy > 0
+      block.target = !block.paused && voiceEnergy >= samples * speechThreshold ** 2 && musicEnergy > 0
         ? Math.min(maxMusicGain, Math.sqrt(voiceEnergy / musicEnergy) / speechToMusic)
         : maxMusicGain;
     }
@@ -68,15 +74,16 @@ export async function mixExportAudio(input: string[], backgroundMusic: string, d
     let current = makeBlock(); let next = makeBlock();
     await readBlock(current, 0);
     let gain = current.target;
-    for (let start = 0; start < totalSamples; start += blockSamples) {
+    for (let start = 0; start < totalSamples;) {
       const samples = current.samples;
       await readBlock(next, start + samples);
       // 下一块需要更低增益时提前压低；增益恢复时按固定时间常数渐变。
       const recovery = 1 - Math.exp(-samples / sampleRate / releaseSeconds);
-      const endGain = Math.min(next.target, gain + (current.target - gain) * recovery);
+      const startGain = current.paused ? maxMusicGain : Math.min(gain, current.target);
+      const endGain = current.paused ? maxMusicGain : Math.min(next.target, startGain + (current.target - startGain) * recovery);
       for (let i = 0; i < samples; i++) {
         const fade = Math.min(1, (totalSamples - 1 - start - i) / fadeSamples);
-        const musicGain = (gain + (endGain - gain) * i / samples) * fade;
+        const musicGain = (startGain + (endGain - startGain) * i / samples) * fade;
         const voice = current.voice.readInt16LE(i * 2);
         for (let channel = 0; channel < 2; channel++) {
           const sample = voice + current.track.readInt16LE(i * 4 + channel * 2) * musicGain;
@@ -85,6 +92,7 @@ export async function mixExportAudio(input: string[], backgroundMusic: string, d
       }
       await mixed.writeFile(output.subarray(0, samples * 8), { signal });
       gain = endGain;
+      start += samples;
       [current, next] = [next, current];
     }
     return ['-f', 'f32le', '-ar', String(sampleRate), '-ac', '2', '-i', mixedPath];

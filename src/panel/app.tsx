@@ -20,7 +20,7 @@ import { AllCommunityModule, SELECTION_COLUMN_ID, themeQuartz, type ColDef, type
 import { AgGridProvider, AgGridReact } from 'ag-grid-react';
 import { queryStatus, querySpeech, submitSpeech, setVoice, importMaterial, renameMaterial, queryVisualPreviews, beginEdit, connectTable, modifyUserBatch, type TableSession } from '../shared/client.js';
 import { MaterialDerivationDetails } from './material-derivation.js';
-import { segmentMaterials } from '../shared/contracts.js';
+import { pauseSecondsSchema, segmentMaterials } from '../shared/contracts.js';
 import type { Segment, ServiceStatus, SpeechStatus, SpeechTask, Voice, Batch, ExportTask, VideoAsset } from '../shared/contracts.js';
 import { projectEditing } from './project-editing.js';
 import { useSegmentInteraction, segmentTargets } from './segment-interaction.js';
@@ -151,6 +151,7 @@ export function App() {
   }, []);
   const [speechRetry, setSpeechRetry] = useState<SpeechTask | null>(null);
   const [audioHistory, setAudioHistory] = useState<string | null>(null);
+  const [pauseEditor, setPauseEditor] = useState<{ expected: Segment; value: string; error?: string } | null>(null);
   const [error, setError] = useState('');
   const [serviceConnectionError, setServiceConnectionError] = useState<Error>();
   const [deletedDraftOpen, setDeletedDraftOpen] = useState(false);
@@ -256,7 +257,7 @@ export function App() {
     // 失效命中只清除当前标记；定位只由用户输入或跳转触发。
     if (currentMatch && !matchedIds.includes(currentMatch)) setCurrentMatch(null);
   }, [currentMatch, matchedIds.join('\0')]);
-  const returnFocus = useRef({ draft: () => {}, settings: () => {}, history: () => {}, audio: () => {}, video: () => {}, preview: () => {}, detail: () => {}, retry: () => {} });
+  const returnFocus = useRef({ draft: () => {}, settings: () => {}, history: () => {}, audio: () => {}, video: () => {}, preview: () => {}, detail: () => {}, retry: () => {}, pause: () => {} });
   const [focusReturns] = useState(() => segmentFocusCoordinator(() => grid.current, {
     search: () => searchInput.current, table: () => tableFallback.current, more: () => moreButton.current,
   }));
@@ -489,7 +490,7 @@ export function App() {
   const composing = !!segmentDetail.draft?.composing;
   const disabled = !status || !speech || !!serviceConnectionError || speech.locked || status.taskLocked || editState.busy || composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.editing && !segmentDetail.draft) || (!!status.modification && !(editState.owner === 'segments' && editState.editing && segmentDetail.draft)) || !!panelRestore;
   const segmentEditingBusy = composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.owner === 'segments' && editState.busy);
-  const panelBusy = disabled || segmentDetail.dirty || segmentDetail.saving || editState.editing || mediaBusy || !!playing || !!detail || exportSettingsOpen || !!audioHistory || !!speechRetry
+  const panelBusy = disabled || segmentDetail.dirty || segmentDetail.saving || editState.editing || mediaBusy || !!playing || !!detail || exportSettingsOpen || !!audioHistory || !!speechRetry || !!pauseEditor
     || !!videoEditor || !!assetRename || !!trayId || !!preview || !!composedPreview || rowMenuOpen || !!deleteTargets || !!reorderPreview || !!panelRestore
     || selectionState !== '勾选已同步';
   const latestPanel = useRef({ busy: panelBusy, selectedIds });
@@ -567,6 +568,20 @@ export function App() {
   const actionReason = disabled ? (segmentDetail.acquiring ? '正在取得修改权' : composing ? '正在输入法选词' : lock || (serviceConnectionError ? '服务连接已断开' : !status || !speech ? '正在连接项目' : '请先结束编辑或等待项目解除占用')) : '';
   const scriptLock = segmentDetail.canStart() ? '' : actionReason || lock || '暂不能编辑文案';
   const actionsFor = (segment: Segment) => segmentActions({ segment, segments: status?.snapshot.segments ?? [], checkedIds: selectedIds, speech, reason: actionReason, draftText: segmentDetail.draft?.id === segment.id ? segmentDetail.draft.text : undefined });
+  const closePause = () => focusReturns.close(returnFocus.current.pause, () => setPauseEditor(null));
+  const savePause = () => {
+    if (!pauseEditor || disabled) return;
+    const draft = pauseEditor;
+    const value = draft.value.trim();
+    const seconds = pauseSecondsSchema.safeParse(/^[+-]?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(value) ? Number(value) : NaN);
+    if (!seconds.success) { setPauseEditor({ ...draft, error: seconds.error.issues[0]?.message }); return; }
+    void segmentDetail.perform(savedTarget => editing.save('segments', { acquire: true }, async (token, action) => {
+      const result = await modifyUserBatch(panelServiceUrl(), { changes: [{ kind: 'pause', expected: savedTarget(draft.expected), seconds: seconds.data }] }, token, action.signal);
+      action.apply(() => setStatus(result.status));
+      if (result.summary.applied !== 1) throw new Error(result.results[0]?.message ?? '停顿未保存');
+      action.apply(closePause);
+    }, cause => setPauseEditor(previous => previous && { ...previous, error: cause.message })));
+  };
   const checkedAction = status?.snapshot.segments[0] ? actionsFor(status.snapshot.segments[0]).deleteChecked : undefined;
   const stopAudio = () => { audioPlayer.current?.pause(); setPlaying(null); setInlineAudio(null); };
   const visualControls = {
@@ -612,6 +627,7 @@ export function App() {
     { headerName: '配音', colId: 'speech', width: compact ? 142 : 200, cellClass: 'px-1!', headerClass: 'px-2!', cellRenderer: SegmentSpeechCell,
       cellRendererParams: { actionsFor, segmentEditingBusy, playing, listening: inlineAudio, player: audioPlayer, stop: stopAudio,
         generate: requestSpeech, listen: toggleAudio, suppressMouseEventHandling: cellControlMouse,
+        editPause: (expected: Segment, trigger: HTMLElement) => { rememberOrigin(trigger, 'pause'); setPauseEditor({ expected, value: String(expected.pause) }); },
         history: (id: string, trigger: HTMLElement) => { rememberOrigin(trigger, 'history'); setAudioHistory(id); } } },
   ];
   const searchStatus = !query ? '输入文案查找' : !matchedIds.length ? '无匹配片段' : activeMatch ? `第 ${matchedIds.indexOf(activeMatch) + 1} / ${matchedIds.length} 个匹配片段` : `${matchedIds.length} 个匹配片段，点击下一个定位`;
@@ -691,6 +707,13 @@ export function App() {
       </AlertDialogContent>
     </AlertDialog>
     {audioHistory && <AudioHistoryPanel segmentId={audioHistory} speech={speech} retry={trigger => requestSpeech(audioHistory, trigger)} retryReason={historySegment ? actionsFor(historySegment).generate.reason : '片段已删除'} onClose={() => focusReturns.close(returnFocus.current.history, () => setAudioHistory(null))} restoreFocus={returnFocus.current.history} />}
+    {pauseEditor && <DetailPanel title="开口前停顿" description={`片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} onClose={() => { if (!segmentEditingBusy) closePause(); }} restoreFocus={returnFocus.current.pause}>
+      <form className="flex flex-col gap-3" onSubmit={event => { event.preventDefault(); savePause(); }}>
+        <label className="flex flex-col gap-1">停顿秒数<Input autoFocus inputMode="decimal" value={pauseEditor.value} disabled={disabled} aria-invalid={!!pauseEditor.error} onChange={event => setPauseEditor({ ...pauseEditor, value: event.target.value, error: undefined })} /></label>
+        {pauseEditor.error && <p role="alert" className="m-0 text-xs text-destructive">{pauseEditor.error}</p>}
+        <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={segmentEditingBusy} onClick={closePause}>取消</Button><Button type="submit" variant="outline" disabled={disabled}>保存</Button></div>
+      </form>
+    </DetailPanel>}
     {assetRename && <DetailPanel title="重命名素材" label="重命名素材" restoreWithinLayer onClose={cancelAssetRename} restoreFocus={returnFocus.current.video}>
       <label className="flex min-w-0 flex-col gap-1">素材名称<Input autoFocus aria-label="素材名称" maxLength={255} value={assetRename.name} disabled={editState.busy} onChange={event => setAssetRename(current => current && { ...current, name: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); saveAssetRename(); } }} /></label>
       <p className="m-0 text-xs text-muted-foreground">修改项目中的素材名称，所有引用此素材的片段同步更新。</p>
