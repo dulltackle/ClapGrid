@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { expect } from 'vitest';
 import { createBusinessMcp } from '../src/mcp/server.js';
+import { querySpeech, queryVisualContext, queryVisualPreviews } from '../src/shared/client.js';
 import { fullPage, pageProject } from './helpers/page-project.js';
 import { test, type ResourceFixtures } from './helpers/resource-test.js';
 
@@ -25,6 +26,41 @@ test.for([false, true])('MCP 制作上下文明确返回片段配音时间戳（
   expect(result.isError, JSON.stringify(result)).not.toBe(true);
   expect(result.structuredContent).toMatchObject({ timestamps: hasTimestamps ? words : null });
 });
+
+test('修改开口前停顿后配音仍有效，编排和预览待更新，页面按段内时间对齐', async ({ createDirectory, execBytes, startService, openConnection }) => {
+  const words = [{ word: '支点。', startTime: 0.13, endTime: 0.57, confidence: 0.98 }];
+  const p = await pageProject({ createDirectory, execBytes, startService }, 1, false, '支点。', words);
+  const page = await p.importPage("window.render=()=>{};window.READY=true");
+  await p.save([fullPage(page, 1)]);
+  const previous = await p.task();
+  expect(previous).toMatchObject({ state: 'succeeded', current: true });
+  const before = await queryVisualContext(p.service.url, p.segmentId);
+  const speech = await querySpeech(p.service.url);
+
+  const client = await connect(p.service.url, openConnection);
+  const changed = await client.callTool({ name: 'clapgrid_modify', arguments: { changes: [{ kind: 'pause', expected: before.segment, seconds: 0.31 }] } });
+  expect(changed.isError, JSON.stringify(changed)).not.toBe(true);
+  expect((await querySpeech(p.service.url)).audio).toEqual(speech.audio);
+  expect((await queryVisualPreviews(p.service.url)).tasks).toContainEqual(expect.objectContaining({ id: previous.id, current: false }));
+  const context = await client.callTool({ name: 'clapgrid_visual_context', arguments: { segmentId: p.segmentId } });
+  expect(context.structuredContent).toMatchObject({ duration: 1.31, pause: 0.31, speechDuration: 1, compositionCurrent: false,
+    timestamps: [{ word: '支点。', startTime: expect.closeTo(0.44), endTime: expect.closeTo(0.88), confidence: 0.98 }] });
+  const after = await queryVisualContext(p.service.url, p.segmentId);
+  expect(after.segment.composition).toEqual(before.segment.composition);
+  const wrong = await p.post('/api/codex/modify', { changes: [{ kind: 'composition', expected: after.segment,
+    plan: { duration: 1, layers: [fullPage(page, 1)] } }] });
+  expect(wrong.results[0]).toMatchObject({ outcome: 'failed', message: expect.stringContaining('片段时长') });
+
+  await p.post('/api/codex/modify', { changes: [{ kind: 'pause', expected: after.segment, seconds: 0 }] });
+  const restored = await queryVisualContext(p.service.url, p.segmentId);
+  expect(restored).toMatchObject({ duration: 1, compositionCurrent: false, timestamps: words });
+  expect((await queryVisualPreviews(p.service.url)).tasks).toContainEqual(expect.objectContaining({ id: previous.id, current: false }));
+  await p.post('/api/codex/modify', { changes: [{ kind: 'pause', expected: restored.segment, seconds: 0.31 }] });
+  const updatedPage = await p.importPage("window.DUR=1.31;window.CUES=[{t:0.44,word:'支点'}];window.render=()=>{};window.READY=true");
+  await p.save([fullPage(updatedPage, 1.31)]);
+  const checked = await client.callTool({ name: 'clapgrid_check_page', arguments: { segmentId: p.segmentId } });
+  expect(checked.structuredContent).toMatchObject({ layers: [{ cueAlignment: { cues: [{ status: 'aligned', segmentTime: 0.44, speechTime: expect.closeTo(0.44) }] } }] });
+}, 60000);
 
 test('MCP 自检按图层起点核对关键动作，偏差警告后仍可合成预览', async ({ createDirectory, execBytes, startService, openConnection }) => {
   const words = [

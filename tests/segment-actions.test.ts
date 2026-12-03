@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { segmentActions } from '../src/panel/segment-actions.js';
 import type { Segment } from '../src/shared/contracts.js';
-const segments: Segment[] = ['a', 'b', 'c'].map((id, index) => ({ id, order: index + 1, text: id, video: null }));
+const segments: Segment[] = ['a', 'b', 'c'].map((id, index) => ({ id, order: index + 1, text: id, video: null, pause: 0 }));
 describe('口播片段操作呈现', () => {
   test('本行已勾选时删除固定勾选集合，相对插入解释单片段限制', () => {
     const actions = segmentActions({ segment: segments[0]!, segments, checkedIds: ['a', 'c'] });

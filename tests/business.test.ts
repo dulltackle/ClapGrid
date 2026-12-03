@@ -4,6 +4,8 @@ import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmdir
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import { vi } from 'vitest';
 import { fullPage, pageProject } from './helpers/page-project.js';
 
@@ -118,6 +120,23 @@ test('共享业务层初始化 SQLite，重开后保留项目标识与创建时�
   assert.deepEqual(initial.segments, []);
   assert.equal(initial.storage.database, join(directory, 'clapgrid.sqlite'));
   assert.equal(initial.storage.mediaDirectory, join(directory, 'media'));
+});
+
+test('打开格式 2 的项目时原地升级，旧片段的开口前停顿为零', ({ createDirectory, openBusiness }) => {
+  const directory = createDirectory(join(tmpdir(), 'clapgrid-pause-migration-'));
+  const database = join(directory, 'clapgrid.sqlite');
+  const id = randomUUID();
+  const legacy = new DatabaseSync(database);
+  try {
+    legacy.exec(`PRAGMA user_version = 2; PRAGMA journal_mode = WAL;
+      CREATE TABLE segments (id TEXT PRIMARY KEY, position INTEGER NOT NULL UNIQUE, text TEXT NOT NULL)`);
+    legacy.prepare('INSERT INTO segments VALUES (?, ?, ?)').run(id, 1, '原有片段');
+  } finally { legacy.close(); }
+
+  const business = openBusiness(directory);
+  assert.deepEqual(business.getSnapshot().segments, [{ id, order: 1, text: '原有片段', video: null, pause: 0 }]);
+  assert.equal(readFileSync(database).readUInt32BE(60), 3);
+  assert.equal(business.addSegment('新片段').segments[1]?.pause, 0);
 });
 
 test('新增与编辑口播片段后重开，稳定身份、文案和项目顺序保留', async ({ createDirectory, openBusiness }) => {

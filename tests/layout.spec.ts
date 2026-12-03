@@ -100,7 +100,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 780, height: 579 
     await expect(page.getByRole('dialog', { name: '片段 1 素材面板' })).toBeVisible();
     await page.keyboard.press('Escape');
     await first.getByRole('button', { name: '片段 1 配音更多操作' }).click();
-    await expect(page.getByRole('menuitem')).toHaveText(['重新生成', '配音记录与保留音频']);
+    await expect(page.getByRole('menuitem')).toHaveText(['重新生成', '开口前停顿…', '配音记录与保留音频']);
   });
 }
 
