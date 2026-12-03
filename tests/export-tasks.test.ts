@@ -160,7 +160,7 @@ function frame(t: Pick<Resources, 'execBytes'>, path: string, seconds: number) {
 function pixel(data: Buffer, x: number, y: number) { return [...data.subarray((y * 1920 + x) * 3, (y * 1920 + x) * 3 + 3)]; }
 
 test('全片背景乐循环或截断、随配音压低并淡出，片段合成预览保留原配音', { timeout: 60000 }, async ({ createDirectory, execBytes, execText, openBusiness }) => {
-  const { business, root, first } = await ready({ createDirectory, execBytes, openBusiness }, {
+  const { business, root, first, compose } = await ready({ createDirectory, execBytes, openBusiness }, {
     speechSource: "aevalsrc=exprs='if(between(t,0.35,0.85),0,0.15*sin(2*PI*440*t))':s=24000:d=1.25",
   });
   const sourcePath = join(root, 'music.wav');
@@ -185,13 +185,18 @@ test('全片背景乐循环或截断、随配音压低并淡出，片段合成�
     return 20 * Math.log10(2 * Math.hypot(real, imaginary) / (end - start));
   };
 
-  const submitted = business.submitPreview(first.id);
-  let preview: ExportTask | undefined;
-  await expect.poll(() => {
-    preview = business.getVisualPreviews().tasks.find(task => task.id === submitted.id);
-    return preview?.state;
-  }, { timeout: 30000 }).toMatch(/succeeded|failed/);
-  assert.equal(preview?.state, 'succeeded', JSON.stringify(preview));
+  async function previewFirst() {
+    const submitted = business.submitPreview(first.id);
+    let preview: ExportTask | undefined;
+    await expect.poll(() => {
+      const { tasks, locked } = business.getVisualPreviews();
+      preview = tasks.find(task => task.id === submitted.id);
+      return !locked && preview?.state;
+    }, { timeout: 30000 }).toMatch(/succeeded|failed/);
+    assert.equal(preview?.state, 'succeeded', JSON.stringify(preview));
+    return preview;
+  }
+  const preview = await previewFirst();
   const previewAudio = await decode(preview.output!.path);
   expect(level(previewAudio, 1000, 0.1, 0.25)).toBeLessThan(-60);
   expect(level(previewAudio, 440, 0.1, 0.25)).toBeCloseTo(-16.5, 0);
@@ -209,6 +214,33 @@ test('全片背景乐循环或截断、随配音压低并淡出，片段合成�
   expect(level(audio, 1000, 2.46, 2.49)).toBeLessThan(musicLevel - 15);
   expect(await audioDuration(result.output!.path)).toBeCloseTo(2.5, 2);
 
+  async function setPauses(seconds: number[]) {
+    const update = business.acquire('codex');
+    try {
+      const { segments } = business.getSnapshot();
+      const saved = await business.modifyBatch(update, { changes: segments.map((expected, index) => ({ kind: 'pause', expected, seconds: seconds[index]! })) });
+      expect(saved.summary.applied).toBe(2);
+    } finally { business.release(update); }
+    await compose();
+  }
+  await setPauses([0.31, 0.37]);
+  const paused = await finished(business, business.submitExport().id);
+  expect(paused, JSON.stringify(paused)).toMatchObject({ state: 'succeeded', segmentBoundaries: [
+    { start: 0, duration: 1.56 }, { start: 1.56, duration: 1.62, visualStart: 1.56 },
+  ] });
+  const pausedAudio = await decode(paused.output!.path);
+  expect(await audioDuration(paused.output!.path)).toBeCloseTo(3.18, 2);
+  expect(level(pausedAudio, 440, 1.57, 1.90)).toBeLessThan(-60);
+  expect(level(pausedAudio, 440, 1.96, 2.1)).toBeGreaterThan(-30);
+  const firstPauseMusic = level(pausedAudio, 1000, 0.04, 0.24);
+  expect(level(pausedAudio, 1000, 1.57, 1.60)).toBeCloseTo(firstPauseMusic, 0);
+  expect(level(pausedAudio, 1000, 1.91, 1.92)).toBeCloseTo(firstPauseMusic, 0);
+  expect(level(pausedAudio, 1000, 1.96, 2.1)).toBeLessThan(firstPauseMusic - 4);
+  await setPauses([0, 0]);
+  const revertedPreview = await previewFirst();
+  expect(revertedPreview.segmentBoundaries).toEqual(preview.segmentBoundaries);
+  expect(await decode(revertedPreview.output!.path)).toEqual(previewAudio);
+
   const longTrack = join(root, 'long-music.wav');
   await execBytes('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=700:duration=3.2', '-af', 'volume=4', longTrack]);
   const previous = business.getSnapshot().backgroundMusic;
@@ -217,9 +249,10 @@ test('全片背景乐循环或截断、随配音压低并淡出，片段合成�
   const current = await business.setBackgroundMusic(replacement, previous.id, longTrack);
   business.release(replacement);
   assert.ok(current);
-  expect(business.getVisualPreviews().tasks.find(task => task.id === submitted.id)?.current).toBe(true);
+  expect(business.getVisualPreviews().tasks.find(task => task.id === revertedPreview.id)?.current).toBe(true);
   const truncated = await finished(business, business.submitExport().id);
   assert.equal(truncated.state, 'succeeded', JSON.stringify(truncated));
+  expect(truncated.segmentBoundaries).toEqual(result.segmentBoundaries);
   const truncatedAudio = await decode(truncated.output!.path);
   expect(level(truncatedAudio, 700, 0.1, 0.25)).toBeGreaterThan(-40);
   expect(await audioDuration(truncated.output!.path)).toBeCloseTo(2.5, 2);

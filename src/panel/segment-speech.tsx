@@ -64,15 +64,16 @@ function Seek({ player, recording }: { player: Playback['player']; recording: Re
 }
 
 /** 配音状态、试听和更多操作均在配音列；播放进度保留在当前行。 */
-export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playing, listening, player, stop, listen, generate, history }: Playback & {
+export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playing, listening, player, stop, listen, generate, history, editPause }: Playback & {
   data?: Segment; actionsFor: (segment: Segment) => SegmentActions; segmentEditingBusy?: boolean;
   generate: (id: string, trigger: HTMLElement) => void; history: (id: string, trigger: HTMLElement) => void;
+  editPause: (segment: Segment, trigger: HTMLElement) => void;
 }) {
   const menu = useRef<HTMLButtonElement>(null);
   const listenButton = useRef<HTMLButtonElement>(null);
   const handoff = useRef(false);
   if (!data) return null;
-  const { latest, audio, primaryLabel, generate: generateAction } = actionsFor(data);
+  const { latest, audio, primaryLabel, generate: generateAction, pause } = actionsFor(data);
   const pending = latest?.state === 'accepted' || latest?.state === 'running';
   const problem = latest?.state === 'failed' || latest?.state === 'unknown';
   const active = listening?.segmentId === data.id ? listening : null;
@@ -82,13 +83,14 @@ export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playin
   const showDuration = valid && !active && !pending;
   const showStatus = !audio?.valid || pending || problem;
   const label = pending ? '生成中…' : primaryLabel;
-  return <section data-segment-speech data-playing={isPlaying || undefined} aria-label={`片段 ${data.order} 配音`} className="flex w-full items-center gap-0.5 pt-2"
+  return <section data-segment-speech data-playing={isPlaying || undefined} aria-label={`片段 ${data.order} 配音`} className={`w-full ${data.pause ? 'pt-1' : 'pt-2'}`}
     onKeyDown={event => {
       if (!active || event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented || !event.target || !event.currentTarget.contains(event.target as Node)) return;
       event.preventDefault(); event.stopPropagation();
       (pending || problem ? menu.current : listenButton.current)?.focus({ preventScroll: true });
       stop();
     }}>
+    <div className="flex items-center gap-0.5">
     {recording && <>
       <Button ref={listenButton} data-row-entry="speech-listen" variant={showDuration || active ? 'outline' : 'ghost'} size="icon-sm"
         className={showDuration ? 'w-auto gap-1 px-2 tabular-nums text-ok hover:text-ok' : undefined}
@@ -114,8 +116,11 @@ export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playin
       <DropdownMenuTrigger asChild><Button ref={menu} variant="ghost" size="icon-sm" className="text-muted-foreground" data-speech-more data-row-entry="speech-menu" aria-label={`片段 ${data.order} 配音更多操作`}><ChevronDownIcon aria-hidden /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" aria-label={`片段 ${data.order} 配音操作`} onCloseAutoFocus={event => { if (handoff.current) event.preventDefault(); }} onClick={event => event.stopPropagation()}>
         <DropdownMenuItem data-speech-generate aria-label="重新生成" aria-description={generateAction.reason || undefined} disabled={!generateAction.enabled} title={generateAction.reason} onSelect={() => { if (menu.current) { handoff.current = latest?.state === 'unknown'; generate(data.id, menu.current); } }}>重新生成{generateAction.reason && <span className="text-xs"> · {generateAction.reason}</span>}</DropdownMenuItem>
+        <DropdownMenuItem aria-description={pause.reason || undefined} disabled={!pause.enabled} title={pause.reason} onSelect={() => { if (menu.current) { handoff.current = true; editPause(data, menu.current); } }}>开口前停顿…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => { if (menu.current) { handoff.current = true; history(data.id, menu.current); } }}>配音记录与保留音频</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    </div>
+    {data.pause > 0 && <span className="block pl-1 text-xs leading-3 tabular-nums text-muted-foreground">停顿 {data.pause} 秒</span>}
   </section>;
 }

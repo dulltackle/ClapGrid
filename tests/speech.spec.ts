@@ -169,6 +169,50 @@ test('批量配音进度与失败请求在查找未匹配片段时仍可访问',
   await expect(tasks.getByRole('region', { name: '进行中' })).toHaveCount(0);
 });
 
+test('配音更多操作设置开口前停顿，锁定时禁用且试听仍播放原配音', async ({ page, project, speechControl }) => {
+  await page.setViewportSize({ width: 420, height: 360 });
+  const [id] = await project.seed(['本句配音', '用来锁定项目']);
+  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
+  await page.goto(project.url);
+  const menu = page.getByRole('button', { name: '片段 1 配音更多操作', exact: true });
+  await menu.press('Enter');
+  const setting = page.getByRole('menuitem', { name: '开口前停顿…', exact: true });
+  await setting.click();
+  const dialog = page.getByRole('dialog', { name: '开口前停顿', exact: true });
+  const seconds = dialog.getByLabel('停顿秒数', { exact: true });
+  await expect(seconds).toHaveValue('0');
+  for (const invalid of ['-0.01', '5.01', '1.000', '1.001', '0.30000000000000001']) {
+    await seconds.fill(invalid);
+    await dialog.getByRole('button', { name: '保存' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('最多两位小数');
+    expect((await project.status()).snapshot.segments[0]?.pause).toBe(0);
+  }
+  await seconds.fill('1.31');
+  await seconds.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(menu).toBeFocused();
+  const row = page.locator(`[row-id="${id}"]`);
+  await expect(row.getByText('停顿 1.31 秒', { exact: true })).toBeVisible();
+  expect((await project.status()).snapshot.segments[0]?.pause).toBe(1.31);
+  await row.getByRole('button', { name: '试听', exact: true }).click();
+  const player = page.locator('main > audio');
+  await expect.poll(() => player.evaluate(node => (node as HTMLAudioElement).duration)).toBeLessThan(2.5);
+  expect((await querySpeech(project.url)).audio[0]?.valid).toBe(true);
+
+  speechControl.mode = 'pending';
+  const second = (await project.status()).snapshot.segments[1]!;
+  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: second.id });
+  try {
+    await menu.press('Enter');
+    await expect(setting).toBeDisabled();
+    const rejected = await fetch(`${project.url}/api/codex/modify`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ changes: [{ kind: 'pause', expected: second, seconds: 1 }] }) });
+    expect(rejected.ok).toBe(false);
+    expect(await rejected.json()).toMatchObject({ error: expect.stringContaining('项目已锁定') });
+  } finally { speechControl.release(); }
+});
+
 test('配音生成期间主按钮显示进度且重复入口禁用，完成后恢复试听', async ({ page, project, speechControl }) => {
   const [id] = await project.seed(['A']); await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);

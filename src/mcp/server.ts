@@ -89,10 +89,11 @@ export function createBusinessMcp(url?: string) {
   server.registerTool('clapgrid_modify', {
     description: [
       '批量新增、粘贴、修改、删除或重排口播片段，也可确认素材归属和保存画面编排。',
-      'materials 操作携带 {expected,assetIds}，只确认本句素材，不指定时间。composition 操作携带 {expected,plan:{duration,layers}}，duration 须与本句有效配音的精确时长一致（秒）。',
+      'materials 操作携带 {expected,assetIds}，只确认本句素材，不指定时间。composition 操作携带 {expected,plan:{duration,layers}}，duration 须与本句片段时长一致（秒）。',
       '图层共有 role（background/overlay）、from/to（相对本句起点的秒数）、x/y/width/height（相对 1920×1080 画布的比例）和 z（背景为 0，叠加为正数）。素材图层使用 kind=asset（旧编排可省略）、assetId 和 start（源起点秒）。页面图层使用 kind=page、pageId 和 assetIds，无 start。页面声明的 assetIds 必须是本句素材，并计入本句素材覆盖校验。',
-      '背景连续覆盖配音时长，全部本句素材须被使用。透明角色用原生透明 PNG，叠加区间按本句内容确定，不默认均分、贯穿或跨句。普通制作请求须继续生成合成预览，先准备素材时停在归属阶段。',
+      '背景连续覆盖片段时长，全部本句素材须被使用。透明角色用原生透明 PNG，叠加区间按本句内容确定，不默认均分、贯穿或跨句。普通制作请求须继续生成合成预览，先准备素材时停在归属阶段。',
       'edit 必须提供 text（文案），空字符串清空。',
+      'pause 操作携带 {expected,seconds}，设置 0～5 秒的开口前停顿，最多两位小数。修改后现有编排和片段合成预览待更新，原配音仍有效。任务锁期间拒绝修改。',
       'videos 操作携带完整 expected 和按顺序排列的 videos: [{assetId,start}]，空数组解除全部关联。快照的 video 保存第一份素材，additionalVideos 保存其余素材。旧 video 操作替换全部关联，携带完整 expected、assetId 和 start（秒）；assetId 为 null 解除关联，使用同一 assetId 可只调整起点。两种兼容写入口都确认素材归属并清空旧编排，须继续显式 composition 后才能制作。',
       'paste 按非空行创建片段。reorder 必须提供查询时项目顺序 expectedIds 和全部身份的新顺序 ids。修改或删除必须携带查询所得完整 expected 片段快照。用户编辑时立即拒绝，目标变化或删除逐项跳过。以最终结果确认提交，断线后先查询，不自动重试。',
     ].join(' '),
@@ -107,7 +108,7 @@ export function createBusinessMcp(url?: string) {
     }
   });
   server.registerTool('clapgrid_query_segments', {
-    description: '按 all、明确 ids、文案包含条件 query 或表格当前勾选 selected 查询片段。返回项目顺序、稳定身份、文案及当前对话面板的勾选。selected 没有选择、关联缺失或已断开返回 unavailable；当前对话多个面板返回 ambiguous。关联不明时请用户明确指定片段，不能猜测其他对话面板；tableId 仍须属于当前对话。不会扩大为全项目。',
+    description: '按 all、明确 ids、文案包含条件 query 或表格当前勾选 selected 查询片段。返回项目顺序、稳定身份、文案、开口前停顿 pause（秒）及当前对话面板的勾选。selected 没有选择、关联缺失或已断开返回 unavailable；当前对话多个面板返回 ambiguous。关联不明时请用户明确指定片段，不能猜测其他对话面板；tableId 仍须属于当前对话。不会扩大为全项目。',
     inputSchema: segmentQuerySchema,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (input, extra) => {
@@ -181,7 +182,7 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_visual_context', {
-    description: '返回页面画布 1920×1080、导出帧率、/assets/<assetId> 原件地址及导入上限；返回项目风格身份、来源、简介和用途；以 /style/lib/ 导入项目风格模块。页面视口按图层尺寸取偶数，render(t) 使用图层局部时间，DUR 等于 to-from。查询指定片段当前文案、说明、素材、已保存编排及有效配音的精确解码时长（秒）。timestamps 返回供应商字级时间戳（相对片段起点的秒数），null 表示无时间戳。先完成配音，再据此 duration 提交编排；缺失或待更新的配音会明确拒绝。',
+    description: '返回页面画布 1920×1080、导出帧率、/assets/<assetId> 原件地址及导入上限；返回项目风格身份、来源、简介和用途；以 /style/lib/ 导入项目风格模块。页面视口按图层尺寸取偶数，render(t) 使用图层局部时间，DUR 等于 to-from。查询指定片段当前文案、素材和已保存编排。duration 是片段时长，等于开口前停顿 pause 加有效配音的精确解码时长 speechDuration，单位为秒。timestamps 返回加上 pause 后的段内字级时间戳，null 表示无时间戳。先完成配音，再据此 duration 提交编排；缺失或待更新的配音会明确拒绝。',
     inputSchema: z.object({ segmentId: z.uuid() }).strict(),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (input, extra) => {
@@ -189,14 +190,14 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_preview_segment', {
-    description: '请求本句真实合成，返回任务标识不代表成功。先用 clapgrid_visual_context 查询本句素材及精确配音时长，再提交 materials 归属及 composition 编排；需要有效配音和与配音匹配的明确时长。通过 clapgrid_visual_previews 查询终态，仅 succeeded 且 current 才可审阅。普通素材制作请求默认完成准备、编排和预览；明确先准备素材时不调用本工具。取消使用 clapgrid_cancel_export。',
+    description: '请求本句真实合成，返回任务标识不代表成功。先用 clapgrid_visual_context 查询本句素材及片段时长，再提交 materials 归属及 composition 编排；需要有效配音和覆盖片段时长的编排。通过 clapgrid_visual_previews 查询终态，仅 succeeded 且 current 才可审阅。普通素材制作请求默认完成准备、编排和预览；明确先准备素材时不调用本工具。取消使用 clapgrid_cancel_export。',
     inputSchema: z.object({ segmentId: z.uuid() }).strict(),
   }, async (input, extra) => {
     try { const result = await previewSegment(await connection(extra._meta), input.segmentId); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_visual_previews', {
-    description: '查询片段合成任务、错误、可播放结果和已记录的片段边界（序号、身份、起点、时长，时间单位为秒）。outputStatus 为 cleaned 时，outputMessage 显示「文件已清理」。current 为 false 的旧结果不能当作当前编排；修改文案、说明、素材、编排、声音或设置后须重新制作。', inputSchema: {},
+    description: '查询片段合成任务、错误、可播放结果和已记录的片段边界（序号、身份、起点、时长，时间单位为秒）。outputStatus 为 cleaned 时，outputMessage 显示「文件已清理」。current 为 false 的旧结果不能当作当前编排；修改文案、开口前停顿、素材、编排、声音或设置后须重新制作。', inputSchema: {},
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (_input, extra) => {
     try { const result = await queryVisualPreviews(await connection(extra._meta)); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
@@ -273,7 +274,7 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: `${(error as Error).message}；请先查询导出任务确认是否已受理` }] }; }
   });
   server.registerTool('clapgrid_export_status', {
-    description: '查询全片导出任务标识、校验问题及对应片段、完成片段数、警告、取消清理与最终结果。succeeded 才代表成功；output 包含成片绝对路径及本地服务打开路径。segmentBoundaries 记录片段序号、身份、精确合成起点 start、合成时长 duration 和帧对齐的画面切点 visualStart，单位为秒。technicalChecks 记录标准化前后实测响度（LUFS、dBTP、LU）和全片黑场区间（秒），用于制作者自检；旧任务可能缺少这些字段。',
+    description: '查询全片导出任务标识、校验问题及对应片段、完成片段数、警告、取消清理与最终结果。succeeded 才代表成功；output 包含成片绝对路径及本地服务打开路径。segmentBoundaries 记录片段序号、身份、精确合成起点 start、包含开口前停顿的片段时长 duration 和帧对齐的画面切点 visualStart，单位为秒。technicalChecks 记录标准化前后实测响度（LUFS、dBTP、LU）和全片黑场区间（秒），用于制作者自检；旧任务可能缺少这些字段。',
     inputSchema: {}, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (_input, extra) => {
     try { const result = await queryExports(await connection(extra._meta)); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { ...result } }; }

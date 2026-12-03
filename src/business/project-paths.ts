@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-export const projectFormatVersion = 2;
+export const projectFormatVersion = 3;
 
 export function ensureProjectGitIgnore(projectDirectory: string) {
   try {
@@ -33,7 +33,7 @@ export function projectPaths(directory: string) {
   verify();
   const database = join(projectDirectory, 'clapgrid.sqlite');
   if (existsSync(database)) {
-    // 建库时在启用 WAL 前提交 user_version。只读文件头，避免旧项目产生 WAL/SHM。
+    // 建库和升级都在启用 WAL 前提交 user_version。只读文件头，避免旧项目产生 WAL/SHM。
     const fd = openSync(database, constants.O_RDONLY | constants.O_NOFOLLOW);
     const header = Buffer.alloc(64);
     try { readSync(fd, header, 0, header.length, 0); } finally { closeSync(fd); }

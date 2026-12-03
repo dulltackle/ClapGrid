@@ -77,7 +77,8 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
   const task = tasks.at(-1);
   const result = tasks.filter(task => task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).at(-1);
   const ready = result?.current ? result : undefined;
-  const message = task ? task.state === 'succeeded' ? task.outputMessage ?? (ready ? ready.preview?.subtitleIssue ?? '预览已就绪' : '预览待更新') : task.message : data.composition ? '尚未生成合成预览' : '等待 agent 编排';
+  const compositionStatus = data.composition?.inputVersion === data.visualVersion ? '尚未生成合成预览' : '画面编排待更新';
+  const message = task ? task.state === 'succeeded' ? task.outputMessage ?? (ready ? ready.preview?.subtitleIssue ?? '预览已就绪' : '预览待更新') : task.message : data.composition ? compositionStatus : '等待 agent 编排';
   return <Popover open={expanded} onOpenChange={open => { if (open !== expanded) toggleTray(data.id); }}><div data-segment-support className="flex items-center gap-0.5 pt-2">
     <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground max-[600px]:px-0.5" disabled={!connected} title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
       {materials.length ? <span className="flex items-center gap-1.5 max-[600px]:gap-0.5" aria-hidden>

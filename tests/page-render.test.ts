@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fullPage, pageProject } from './helpers/page-project.js';
+import { queryVisualContext } from '../src/shared/client.js';
 
-test.for([false, true])('字幕模块收到片段配音的字级时间戳数组（供应商返回时间戳：%s）', { timeout: 60000 }, async (hasTimestamps, { createDirectory, execBytes, startService }) => {
+test.for([false, true])('字幕从开口起按原配音时长和字级时间戳分页（供应商返回时间戳：%s）', { timeout: 60000 }, async (hasTimestamps, { createDirectory, execBytes, startService }) => {
   const words = hasTimestamps ? [{ word: '风。', startTime: 0.1, endTime: 0.6, confidence: 0.9 }] : undefined;
   const p = await pageProject({ createDirectory, execBytes, startService }, 1, false, '风。', words);
   const expected = hasTimestamps ? [{ text: '风。', start: 0.1, end: 0.6 }] : [];
@@ -13,13 +14,31 @@ test.for([false, true])('字幕模块收到片段配音的字级时间戳数组�
     export const subtitleRegion = { x: 80, y: 900, width: 1760, height: 132 };
     export function drawSubtitle(ctx, text, t, duration, words) {
       if (JSON.stringify(words) !== ${JSON.stringify(JSON.stringify(expected))}) throw new Error('字幕收到的时间戳不符：' + JSON.stringify(words));
+      if (duration !== 1) throw new Error('字幕分页须使用配音时长');
+      ctx.fillStyle = t < (words[0]?.end ?? duration / 2) ? '#00ff00' : '#0000ff';
+      ctx.fillRect(80, 940, 32, 32);
     }
   `);
   await p.setStyle(p.styleDirectory);
-  const pageId = await p.importPage('window.render=()=>{};window.READY=true');
-  await p.save([fullPage(pageId, p.duration)]);
+  const { segment } = await queryVisualContext(p.service.url, p.segmentId);
+  await p.post('/api/codex/modify', { changes: [{ kind: 'pause', expected: segment, seconds: 0.31 }] });
+  const pageId = await p.importPage("window.DUR=1.31;window.render=()=>{document.body.style.background='red'};window.READY=true");
+  await p.save([fullPage(pageId, 1.31)]);
   const task = await p.task();
-  expect(task, JSON.stringify(task)).toMatchObject({ state: 'succeeded', current: true });
+  expect(task, JSON.stringify(task)).toMatchObject({ state: 'succeeded', current: true, segmentBoundaries: [{ start: 0, duration: 1.31 }] });
+  const result = task.output!.path;
+  for (const [time, channel] of [[0, 0], [0.28, 0], [0.32, 1], [0.76, 1], [0.96, 2]] as const) {
+    const pixel = await execBytes('ffmpeg', ['-v', 'error', '-ss', String(time), '-i', result, '-frames:v', '1', '-vf', 'crop=2:2:90:950,scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+    expect(pixel[channel], `字幕或画面在 ${time} 秒时出场不符`).toBeGreaterThan(220);
+  }
+  const pcm = await execBytes('ffmpeg', ['-v', 'error', '-i', result, '-map', '0:a:0', '-ar', '48000', '-f', 's16le', '-']);
+  const peak = (from: number, to: number) => {
+    let value = 0;
+    for (let i = from * 48000; i < to * 48000; i++) value = Math.max(value, Math.abs(pcm.readInt16LE(i * 2)));
+    return value;
+  };
+  expect(peak(0, 0.30)).toBeLessThan(100);
+  expect(peak(0.32, 0.33)).toBeGreaterThan(1000);
 });
 
 test('页面背景与字幕逐帧合成，文案变化仅重渲字幕层', async ({ createDirectory, execBytes, execText, startService, onTestFinished }) => {

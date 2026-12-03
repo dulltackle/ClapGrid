@@ -29,9 +29,13 @@ export function layerAssets(layer: z.infer<typeof visualLayerSchema>) {
 }
 export const visualPlanSchema = z.object({ duration: z.number().positive().max(3600), layers: z.array(visualLayerSchema).min(1).max(32) }).strict();
 export type VisualPlan = z.infer<typeof visualPlanSchema>;
+const pauseError = '开口前停顿须为 0～5 秒，最多两位小数';
+export const pauseSecondsSchema = z.number({ error: pauseError }).min(0, pauseError).max(5, pauseError)
+  .refine(seconds => seconds === Math.round(seconds * 100) / 100, pauseError);
 export const segmentSchema = z.object({
   id: z.uuid(), order: z.number().int().positive(), text: z.string(),
   video: z.object({ assetId: z.uuid(), start: z.number().nonnegative() }).nullable().default(null),
+  pause: pauseSecondsSchema.default(0),
   additionalVideos: z.array(videoReferenceSchema).optional(),
   materials: z.array(z.uuid()).optional(),
   visualVersion: z.string().optional(),
@@ -160,6 +164,7 @@ export const batchChangeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('paste'), text: z.string() }).strict(),
   z.object({ kind: z.literal('reorder'), expectedIds: z.array(z.uuid()), ids: z.array(z.uuid()) }).strict(),
   z.object({ kind: z.literal('edit'), expected: segmentSchema.strict(), text: z.string() }).strict(),
+  z.object({ kind: z.literal('pause'), expected: segmentSchema.strict(), seconds: pauseSecondsSchema }).strict(),
   z.object({ kind: z.literal('delete'), expected: segmentSchema.strict() }).strict(),
   z.object({ kind: z.literal('video'), expected: segmentSchema.strict(), assetId: z.uuid().nullable(), start: z.number().nonnegative() }).strict(),
   z.object({ kind: z.literal('materials'), expected: segmentSchema.strict(), assetIds: z.array(z.uuid()).max(64) }).strict(),

@@ -31,10 +31,14 @@ export async function saveSegment(baseUrl: string, change: { text: string; id?: 
   return statusSchema.parse(await response.json());
 }
 
+function checksMedia(batch: Batch) {
+  return batch.changes.some(change => change.kind === 'video' || change.kind === 'videos' || change.kind === 'materials' || change.kind === 'composition');
+}
+
 export async function modifyBatch(baseUrl: string, batch: Batch, signal?: AbortSignal): Promise<BatchResult> {
   const response = await fetch(`${baseUrl}/api/codex/modify`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(batch),
-    signal: signal ?? (batch.changes.some(change => (change.kind === 'video' || change.kind === 'videos' || change.kind === 'materials')) ? undefined : AbortSignal.timeout(30000)), redirect: 'error',
+    signal: signal ?? (checksMedia(batch) ? undefined : AbortSignal.timeout(30000)), redirect: 'error',
   });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error ?? `修改失败：HTTP ${response.status}`);
@@ -100,7 +104,7 @@ export async function processSegments(baseUrl: string, input: ScopedOperation, s
 }
 export async function modifyUserBatch(baseUrl: string, input: Batch, token: string, signal?: AbortSignal): Promise<BatchResult> {
   // 媒体校验由服务端逐进程限时；不能沿用短文本编辑的 30 秒总超时。
-  const body = await postJson(baseUrl, '/api/segments/modify', input, token, signal ?? (input.changes.some(change => (change.kind === 'video' || change.kind === 'videos' || change.kind === 'materials')) ? null : undefined));
+  const body = await postJson(baseUrl, '/api/segments/modify', input, token, signal ?? (checksMedia(input) ? null : undefined));
   return { ...body, status: statusSchema.parse(body.status) };
 }
 
@@ -254,7 +258,7 @@ export async function previewSegment(baseUrl: string, segmentId: string): Promis
   return postJson(baseUrl, '/api/visual-previews/submit', { segmentId });
 }
 
-export async function queryVisualContext(baseUrl: string, segmentId: string): Promise<{ projectStyle: import('./contracts.js').ProjectStyle | null; segment: import('./contracts.js').Segment; assets: import('./contracts.js').VideoAsset[]; duration: number; timestamps: import('./contracts.js').SpeechTimestamp[] | null; compositionCurrent: boolean; page: { canvas: { width: number; height: number }; fps: number; assetUrls: Record<string, string>; limits: { files: number; bytes: number }; readyTimeoutSeconds: number } }> {
+export async function queryVisualContext(baseUrl: string, segmentId: string): Promise<{ projectStyle: import('./contracts.js').ProjectStyle | null; segment: import('./contracts.js').Segment; assets: import('./contracts.js').VideoAsset[]; duration: number; pause: number; speechDuration: number; timestamps: import('./contracts.js').SpeechTimestamp[] | null; compositionCurrent: boolean; page: { canvas: { width: number; height: number }; fps: number; assetUrls: Record<string, string>; limits: { files: number; bytes: number }; readyTimeoutSeconds: number } }> {
   const response = await fetch(`${baseUrl}/api/visual-context/${segmentId}`, { signal: AbortSignal.timeout(30000), redirect: 'error' });
   const body = await response.json(); if (!response.ok) throw new Error(body.error ?? '读取制作输入失败'); return body;
 }
