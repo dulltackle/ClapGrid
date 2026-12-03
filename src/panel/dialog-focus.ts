@@ -8,7 +8,7 @@ type Destination = { id: string; column?: string; entry?: string };
 type Origin = Partial<Destination> & { index: number; trigger?: HTMLElement; parent?: HTMLElement };
 export type FocusIntent = { valid: () => boolean };
 export type FocusReturn = (() => void) & { cancel: () => void };
-type ReturnOptions = { fallback?: 'segment' | 'menu'; preventScroll?: boolean; entryFallback?: string; replacementColumn?: string };
+type ReturnOptions = { fallback?: 'segment' | 'menu'; preventScroll?: boolean; replacementColumn?: string };
 
 const layers = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')]
   .filter(layer => layer.dataset.state !== 'closed' && available(layer));
@@ -140,8 +140,7 @@ export function segmentFocusCoordinator(grid: Grid, fallback: { search: ElementR
             if (row.id === origin.id) {
               const cell = document.querySelector<HTMLElement>(selector);
               const entry = origin.entry ? cell?.querySelector<HTMLElement>(`[data-row-entry="${CSS.escape(origin.entry)}"]`) : null;
-              const alternate = options.entryFallback ? cell?.querySelector<HTMLElement>(`[data-row-entry="${CSS.escape(options.entryFallback)}"]`) : null;
-              if ((cell?.contains(origin.trigger ?? null) && focus(origin.trigger)) || focus(entry) || focus(alternate)) { finish(); return; }
+              if ((cell?.contains(origin.trigger ?? null) && focus(origin.trigger)) || focus(entry)) { finish(); return; }
             }
             if (focus(document.querySelector<HTMLElement>(selector))) {
               api.setFocusedCell(index, column);

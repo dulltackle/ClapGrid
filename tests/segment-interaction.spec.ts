@@ -112,7 +112,7 @@ test('阅读字符与 Space 不启动编辑或勾选，输入法保留草稿，E
   await input.press('Escape');
   await expect(input).toHaveCount(0); await expect(cell).toBeFocused();
   expect((await project.status()).snapshot.segments[0]!.text).toBe('A');
-  for (const [key, column] of [['Tab', 'materials'], ['Shift+Tab', 'order']] as const) {
+  for (const [key, column] of [['Tab', 'speech'], ['Shift+Tab', 'order']] as const) {
     await cell.press('F2');
     await expect(input).toBeFocused();
     await input.fill(`由 ${key} 保存`);

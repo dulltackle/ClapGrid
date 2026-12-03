@@ -37,19 +37,26 @@ async function inside(locator: Locator, width: number, height: number) {
 }
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 780, height: 579 }]) {
-  test(`五列对齐，查找不改变全文行高 ${viewport.width}`, async ({ page, project }) => {
+  test(`六列对齐，查找不改变全文行高 ${viewport.width}`, async ({ page, project }) => {
     const [a, b] = await project.seed(['第一行\n第二行\n最后一行', '短句']);
     await page.setViewportSize(viewport); await page.goto(project.url);
     const grid = page.locator('.segment-grid');
     const first = row(page, a!);
     const short = row(page, b!);
     const headers = grid.getByRole('columnheader');
-    await expect(headers).toHaveCount(5);
+    await expect(headers).toHaveCount(6);
     await expect(headers.first()).toHaveText('');
     const selectAll = headers.first().getByRole('checkbox', { name: '勾选', exact: true });
-    for (const [index, name] of ['序号', '文案', '画面素材', '配音'].entries()) {
+    for (const [index, name] of ['序号', '文案', '配音', '画面素材', '预览'].entries()) {
       await expect(headers.nth(index + 1)).toContainText(name);
     }
+    const previewHeader = grid.getByRole('columnheader', { name: '片段合成预览', exact: true });
+    await expect(previewHeader.getByText('预览', { exact: true })).toHaveAttribute('title', '片段合成预览');
+    const cells = first.getByRole('gridcell');
+    await expect(cells.nth(2)).toContainText('最后一行');
+    await expect(cells.nth(3).getByRole('button', { name: '生成配音' })).toBeVisible();
+    await expect(cells.nth(4).getByRole('button', { name: /画面素材/ })).toBeVisible();
+    await expect(cells.nth(5).getByRole('button', { name: /片段合成预览/ })).toBeDisabled();
     const lastLine = first.locator('[data-segment-script]');
     await expect(lastLine).toContainText('最后一行');
     const original = (await first.boundingBox())!;
@@ -119,14 +126,19 @@ for (const [width, height] of [[1600, 1000], [780, 579], [541, 579], [420, 800],
     expect(geometry!.y).toBeLessThanOrEqual(width! <= 600 ? 85 : 52);
     expect(geometry!.height).toBeGreaterThan(height! === 360 ? 220 : height! * (width! <= 600 ? .77 : .8));
     const speechMenu = first.getByRole('button', { name: '片段 1 配音更多操作' });
+    const preview = first.getByRole('button', { name: /片段 1 的片段合成预览/ });
     const controls = [first.getByRole('button', { name: '拖动片段 1' }), first.locator('[data-segment-script]'),
-      first.getByRole('button', { name: '片段 1 画面素材（0）' }), first.getByRole('button', { name: '生成配音', exact: true }), speechMenu];
+      first.getByRole('button', { name: '生成配音', exact: true }), speechMenu, first.getByRole('button', { name: '片段 1 画面素材（0）' }), preview];
     for (const control of controls) await inside(control, width!, height!);
     const bounds = await Promise.all(controls.map(control => control.boundingBox()));
     for (let index = 1; index < bounds.length; index++) {
       const previous = bounds[index - 1]!, current = bounds[index]!;
       expect(current.x).toBeGreaterThanOrEqual(previous.x + previous.width);
     }
+    const scrollbar = page.locator('.segment-grid .ag-body-vertical-scroll');
+    await expect(scrollbar).toBeVisible();
+    const previewBox = bounds.at(-1)!;
+    expect(previewBox.x + previewBox.width).toBeLessThanOrEqual((await scrollbar.boundingBox())!.x);
     const before = await speechMenu.boundingBox();
     await page.locator('.ag-body-horizontal-scroll-viewport').evaluate(e => { e.scrollLeft = e.scrollWidth; });
     await expect.poll(async () => (await speechMenu.boundingBox())!.x).toBe(before!.x);
@@ -357,7 +369,7 @@ for(const [width,height] of [[780,579],[541,579],[420,360]])test(`五类配音�
  const support=await row(page,ids[i]!).locator('[data-segment-support]').boundingBox();
  const speech=await region.boundingBox();
  expect(script!.x+script!.width).toBeLessThanOrEqual(speech!.x);
- expect(support!.x+support!.width).toBeLessThanOrEqual(speech!.x);
+ expect(speech!.x+speech!.width).toBeLessThanOrEqual(support!.x);
  await expect(page.getByLabel('文案全文',{exact:true})).toHaveCount(0);
  expect(await row(page,ids[i]!).evaluate(e=>e.getBoundingClientRect().height)).toBeLessThanOrEqual(width! <= 480 ? 82 : 72);
  }

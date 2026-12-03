@@ -1,21 +1,21 @@
-import { DragHandleDots2Icon, ImageIcon, PlusIcon, Cross2Icon, MinusIcon, EnterFullScreenIcon, PlayIcon, Pencil1Icon } from '@radix-ui/react-icons';
+import { DragHandleDots2Icon, ImageIcon, PlusIcon, Cross2Icon, MinusIcon, EnterFullScreenIcon, TriangleRightIcon, Pencil1Icon, ReloadIcon, CrossCircledIcon, ExclamationTriangleIcon, MinusCircledIcon } from '@radix-ui/react-icons';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import type { ICellRendererParams } from 'ag-grid-community';
+import type { ICellRendererParams, IHeaderParams } from 'ag-grid-community';
 import { Button, Popover, PopoverTrigger, PopoverContent } from '@/components/ui/index.js';
-import { segmentMaterials } from '../shared/contracts.js';
+import { exportFileCleanedMessage, segmentMaterials } from '../shared/contracts.js';
 import type { ExportTask, Segment, ServiceStatus } from '../shared/contracts.js';
 import type { SegmentActions } from './segment-actions.js';
 import { panelServiceUrl } from './service-url.js';
 import type { useSegmentDrag } from './segment-drag.js';
 import { MaterialDerivationDetails } from './material-derivation.js';
 import { SearchText } from './text-search.js';
+import { isTaskInProgress, isTaskProblem, latestPreviewTask } from './export-tasks.js';
 
 type VisualProps = {
   segmentEditingBusy?: boolean;
   connected: boolean;
   assets: ServiceStatus['snapshot']['assets']; preview: (assetId: string, trigger: HTMLButtonElement) => void;
   trayId: string | null; toggleTray: (id: string) => void;
-  previews: ExportTask[]; composed: (task: ExportTask, trigger: HTMLButtonElement) => void;
   rename: (asset: ServiceStatus['snapshot']['assets'][number], trigger: HTMLElement) => void;
   associate: (id: string, trigger: HTMLElement) => void; unlink: (segment: Segment, index?: number) => void;
 };
@@ -58,14 +58,14 @@ export function SegmentScriptCell({ data, query, activeId, editorFor, speechLock
       api.setFocusedCell(node.rowIndex, 'text');
       input.focus({ preventScroll: true });
     } : undefined}
-    className={`w-full min-w-0 min-h-12 max-[720px]:min-h-[70px] max-[480px]:min-h-[80px] min-[601px]:max-[640px]:min-h-[80px] rounded-md border border-solid px-[3px] py-[11px] text-base ${editing
+    className={`w-full min-w-0 min-h-12 max-[720px]:min-h-[70px] max-[480px]:min-h-[80px] min-[601px]:max-[640px]:min-h-[80px] rounded-md border border-solid px-[3px] py-[11px] text-base max-[600px]:px-px ${editing
       ? 'flex max-h-[calc(var(--inline-editor-height,100dvh)_-_var(--space-2))] flex-col border-input bg-background focus-within:border-focus'
       : `border-transparent ${speechLock ? '' : 'cursor-text hover:bg-muted hover:inset-ring hover:inset-ring-input'}`}`}>
     {editor ?? <SearchText text={data.text} query={query} current={data.id === activeId} />}
   </div>;
 }
 
-export function SegmentMaterialsCell({ data, assets, preview, associate, rename, unlink, actionsFor, trayId, toggleTray, previews, composed, segmentEditingBusy, connected }: VisualProps & {
+export function SegmentMaterialsCell({ data, assets, preview, associate, rename, unlink, actionsFor, trayId, toggleTray, segmentEditingBusy, connected }: VisualProps & {
   data?: Segment; actionsFor: (segment: Segment) => SegmentActions;
 }) {
   const trayTrigger = useRef<HTMLButtonElement>(null);
@@ -73,12 +73,6 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
   const actions = actionsFor(data);
   const materials = segmentMaterials(data);
   const expanded = trayId === data.id;
-  const tasks = previews.filter(task => task.preview?.segmentId === data.id);
-  const task = tasks.at(-1);
-  const result = tasks.filter(task => task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).at(-1);
-  const ready = result?.current ? result : undefined;
-  const compositionStatus = data.composition?.inputVersion === data.visualVersion ? '尚未生成合成预览' : '画面编排待更新';
-  const message = task ? task.state === 'succeeded' ? task.outputMessage ?? (ready ? ready.preview?.subtitleIssue ?? '预览已就绪' : '预览待更新') : task.message : data.composition ? compositionStatus : '等待 agent 编排';
   return <Popover open={expanded} onOpenChange={open => { if (open !== expanded) toggleTray(data.id); }}><div data-segment-support className="flex items-center gap-0.5 pt-2">
     <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground max-[600px]:px-0.5" disabled={!connected} title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
       {materials.length ? <span className="flex items-center gap-1.5 max-[600px]:gap-0.5" aria-hidden>
@@ -86,8 +80,6 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
         <span className="text-xs tabular-nums">{materials.length}</span>
       </span> : <span className="flex items-center gap-1 text-xs"><PlusIcon aria-hidden />素材</span>}
     </Button></PopoverTrigger>
-    {ready ? <Button variant="ghost" size="icon-sm" data-row-entry="composed-preview" className="text-ok hover:text-ok max-[600px]:hidden" title="片段合成预览已就绪" aria-label={`播放片段 ${data.order} 合成预览，已就绪`} onClick={event => composed(ready, event.currentTarget)}><PlayIcon aria-hidden /></Button>
-      : result && <span className="pointer-events-none rounded bg-warning-surface px-0.5 text-xs leading-4 text-warning max-[600px]:hidden">{result.outputMessage ?? '待更新'}</span>}
     <PopoverContent aria-label={`片段 ${data.order} 素材面板`} className="w-[min(452px,calc(100vw-24px))] rounded-xl p-0"><section id={`materials-${data.id}`} aria-label={`片段 ${data.order} 的画面素材`} className="flex min-w-0 flex-col">
       <div className="flex min-w-0 items-center gap-2 px-4 pb-3 pt-3">
         <span className="mr-auto text-sm font-medium">画面素材 <span className="ml-1 text-xs font-normal text-muted-foreground">{materials.length}</span></span>
@@ -110,12 +102,45 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
           </div>;
         })}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-input bg-muted/50 px-4 py-3">
-        <span role="status" className="min-w-0 truncate text-xs text-muted-foreground" title={message}>{message}</span>
-        <Button variant="outline" size="sm" disabled={!ready} onClick={event => ready && composed(ready, event.currentTarget)}><PlayIcon aria-hidden />片段合成预览</Button>
-      </div>
     </section></PopoverContent>
   </div></Popover>;
+}
+
+const previewLabel = '片段合成预览';
+
+export function SegmentPreviewHeader({ displayName, eGridHeader }: Pick<IHeaderParams, 'displayName' | 'eGridHeader'>) {
+  useLayoutEffect(() => {
+    eGridHeader.setAttribute('aria-label', previewLabel);
+  }, [eGridHeader]);
+  return <span className="flex size-full items-center justify-center" title={previewLabel}>{displayName}</span>;
+}
+
+function segmentPreviewState(segment: Segment, previews: ExportTask[]) {
+  const latest = latestPreviewTask(previews, segment.id);
+  if (latest && isTaskInProgress(latest)) return { label: '制作中', reason: latest.message, Icon: ReloadIcon, color: 'text-running' };
+  if (latest && isTaskProblem(latest)) return { label: '失败', reason: latest.message, Icon: CrossCircledIcon, color: 'text-destructive' };
+  const result = previews.filter(task => task.preview?.segmentId === segment.id && task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).at(-1);
+  if (result?.current && result.output) return { label: '已就绪', reason: result.preview?.subtitleIssue, Icon: TriangleRightIcon, color: 'text-ok', ready: result };
+  if (result) return { label: '待更新', reason: result.outputMessage ?? (result.outputStatus === 'cleaned' ? exportFileCleanedMessage : '相关输入已变化'), Icon: ExclamationTriangleIcon, color: 'text-warning' };
+  const reason = !segment.composition ? '等待 agent 编排'
+    : segment.composition.inputVersion === segment.visualVersion ? '尚未生成合成预览' : '画面编排待更新';
+  return { label: '未生成', reason, Icon: MinusCircledIcon, color: 'text-muted-foreground' };
+}
+
+export function SegmentPreviewCell({ data, previews, connected, play }: {
+  data?: Segment; previews: ExportTask[]; connected: boolean;
+  play: (task: ExportTask, trigger: HTMLButtonElement) => void;
+}) {
+  if (!data) return null;
+  const { label, reason, Icon, color, ready } = segmentPreviewState(data, previews);
+  const description = [`片段 ${data.order} 的${previewLabel}`, label, reason, !connected && '服务连接已断开'].filter(Boolean).join('，');
+  return <div className="flex justify-center pt-2">
+    <Button variant="ghost" size="icon-sm" data-row-entry="composed-preview" className="disabled:pointer-events-auto disabled:opacity-100 disabled:hover:bg-transparent"
+      title={description} aria-label={description} disabled={!connected || !ready}
+      onClick={event => { if (connected && ready) play(ready, event.currentTarget); }}>
+      <Icon aria-hidden className={color} />
+    </Button>
+  </div>;
 }
 
 /** 稳定的渲染组件让状态刷新保留序号入口的 DOM 与键盘焦点。 */

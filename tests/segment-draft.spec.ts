@@ -126,7 +126,7 @@ for (const action of ['直接切换', '改回后切换', '放弃'] as const) tes
 });
 
 for (const [key, column, next, inline] of [
-  ['Enter', 'text', true, false], ['Tab', 'materials', false, false], ['Shift+Tab', 'order', false, false],
+  ['Enter', 'text', true, false], ['Tab', 'speech', false, false], ['Shift+Tab', 'order', false, false],
   ['Control+Enter', 'text', true, true], ['Meta+Enter', 'text', true, true], ['空白单元格', 'order', false, false],
 ] as const) test(`等待中 ${key} 只写一次，获权后到指定位置`, async ({ page, project }) => {
   const [a, b] = await project.seed(['A', 'B']);

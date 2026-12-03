@@ -1,5 +1,6 @@
 import { test, expect } from './helpers/media-project.js';
-import { importMaterial, querySpeech, queryVisualContext, submitSpeech } from '../src/shared/client.js';
+import { importMaterial, previewSegment, querySpeech, queryVisualContext, queryVisualPreviews, saveExportSettings, submitSpeech } from '../src/shared/client.js';
+import type { ExportTask } from '../src/shared/contracts.js';
 import { execCommand } from './helpers/command.js';
 import { join } from 'node:path';
 
@@ -80,8 +81,7 @@ for (const viewport of [{ width: 780, height: 579 }, { width: 420, height: 360 }
   await expect(page.getByLabel('播放起点（秒）')).toHaveCount(0);
 });
 
-test('片段合成预览真实播放，内容变化后显示待更新且不能冒充当前结果', async ({ page, project, mediaFiles }) => {
-  const { previewSegment, queryVisualPreviews, saveExportSettings } = await import('../src/shared/client.js');
+test('窄侧栏从行末播放片段合成预览，断线或待更新时保留可辨认的状态', async ({ page, project, mediaFiles }) => {
   const [id] = await project.seed(['本句合成效果', '等待编排']);
   const { asset } = await importMaterial(project.url, mediaFiles.video);
   await submitSpeech(project.url, { requestId: crypto.randomUUID(), segmentId: id! });
@@ -90,31 +90,92 @@ test('片段合成预览真实播放，内容变化后显示待更新且不能�
   const context = await queryVisualContext(project.url, id!);
   await project.modify({ changes: [{ kind: 'composition', expected: context.segment, plan: { duration: context.duration, layers: [{ assetId: asset.id, role: 'background', from: 0, to: context.duration, start: 0, x: 0, y: 0, width: 1, height: 1, z: 0 }] } }] });
   await saveExportSettings(project.url, { expected: (await project.status()).snapshot.exportSettings, settings: { codec: 'libx264', fps: 25 } });
+  await page.setViewportSize({ width: 420, height: 540 });
   await page.goto(project.url);
-  await expect(page.getByRole('button', { name: '片段 1 画面素材（1）' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /合成预览，已就绪/ })).toHaveCount(0);
-  await expect(page.locator('[data-segment-support]').getByText('待更新', { exact: true })).toHaveCount(0);
+  const preview = page.getByRole('button', { name: /^片段 1 的片段合成预览/ });
+  await expect(preview).toHaveAccessibleName(/未生成，尚未生成合成预览/);
+  await expect(preview).toBeDisabled();
   await previewSegment(project.url, id!);
   await expect.poll(async () => (await queryVisualPreviews(project.url)).tasks[0]?.state, { timeout: 30000 }).toBe('succeeded');
-  const ready = page.getByRole('button', { name: '播放片段 1 合成预览，已就绪' });
-  await expect(page.getByRole('button', { name: /合成预览，已就绪/ })).toHaveCount(1);
-  await ready.press('Enter');
-  await expect(page.getByRole('dialog', { name: '片段合成预览', exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(ready).toBeFocused();
-  await ready.click();
+  await expect(preview).toHaveAccessibleName(/已就绪，未设置项目风格，预览不含字幕/);
+  await expect(preview).toHaveAttribute('title', /已就绪，未设置项目风格，预览不含字幕/);
+  for (const width of [280, 360, 420, 601, 1280]) {
+    await page.setViewportSize({ width, height: 540 });
+    await expect(preview).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('columnheader', { name: '片段合成预览', exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize({ width: 420, height: 540 });
+  const tray = page.getByRole('dialog', { name: '片段 1 素材面板', exact: true });
+  await expect(tray).toHaveCount(0);
+  await preview.press('Enter');
   const dialog = page.getByRole('dialog', { name: '片段合成预览', exact: true });
-  await expect(dialog).toContainText('未设置项目风格，预览不含字幕');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeFocused();
+  await page.route('**/api/visual-previews', route => route.abort());
+  await expect(preview).toHaveAccessibleName(/已就绪.*服务连接已断开/);
+  await expect(preview).toBeDisabled();
+  await preview.evaluate(button => (button as HTMLButtonElement).click());
+  await expect(dialog).toHaveCount(0);
+  await page.unroute('**/api/visual-previews');
+  await expect(preview).toBeEnabled();
+  await preview.click();
+  await expect(dialog).not.toContainText('预览不含字幕');
+  const previewTask = (await queryVisualPreviews(project.url)).tasks[0]!;
+  await expect(dialog.locator('video')).toHaveAttribute('src', (previewTask.output?.previewUrl ?? previewTask.output?.url)!);
   await expect.poll(() => dialog.locator('video').evaluate(node => (node as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
   await project.modify({ changes: [{ kind: 'edit', expected: (await project.status()).snapshot.segments[0]!, text: '改为特写' }] });
   await expect(dialog).toContainText('此预览待更新');
   await page.keyboard.press('Escape');
-  await expect(ready).toHaveCount(0);
-  const materials = page.getByRole('button', { name: /片段 1 画面素材/ });
-  await expect(materials).toBeFocused();
-  await expect(page.locator('[data-segment-support]').getByText('待更新', { exact: true })).toBeVisible();
-  await materials.press('Enter');
-  await expect(page.getByRole('button', { name: '片段合成预览', exact: true })).toBeDisabled();
+  await expect(preview).toHaveAccessibleName(/待更新，相关输入已变化/);
+  await expect(preview).toBeDisabled();
+  await expect(page.locator(`[row-id="${id}"] [col-id="preview"]`)).toBeFocused();
+  await page.getByRole('button', { name: /片段 1 画面素材/ }).press('Enter');
+  await expect(tray.getByRole('button', { name: /播放原件/ })).toBeVisible();
+  await expect(tray.getByRole('button', { name: /片段合成预览/ })).toHaveCount(0);
+  await expect(tray.getByRole('status')).toHaveCount(0);
+});
+
+test('行末图标区分预览状态，取消任务保留底层状态', async ({ page, project }, testInfo) => {
+  const segments = await project.seed(['当前结果', '制作中', '最新失败', '任务中断', '文件已清理', '尚无编排']);
+  const task = (row: number, state: ExportTask['state'], fields: Partial<ExportTask> = {}): ExportTask => ({
+    id: crypto.randomUUID(), createdAt: new Date().toISOString(), state, message: state, completed: 0, total: 1,
+    issues: [], warnings: [], preview: { segmentId: segments[row - 1]!, input: '' }, ...fields,
+  });
+  const ready = (row: number) => task(row, 'succeeded', { current: true, output: { path: 'preview.mp4', url: '/preview.mp4' } });
+  let active: ExportTask['state'] = 'accepted';
+  await page.route('**/api/visual-previews', route => route.fulfill({ json: { locked: true, tasks: [
+    ready(1), task(1, 'cancelled'), ready(2), task(2, active, { message: active }),
+    ready(3), task(3, 'failed', { message: '合成编码失败', issues: [{ field: 'video', order: 3, message: '无法读取画面图层' }] }), task(3, 'cancelled'),
+    task(4, 'interrupted', { message: '服务退出时中断' }),
+    task(5, 'succeeded', { current: false, outputStatus: 'cleaned', outputMessage: '文件已清理' }), task(5, 'cancelled'),
+    task(6, 'cancelled'),
+  ] } }));
+  await page.setViewportSize({ width: 420, height: 740 });
+  await page.goto(project.url);
+  const entry = (row: number) => page.getByRole('button', { name: new RegExp(`^片段 ${row} 的片段合成预览`) });
+  const icons = new Set<string>();
+  for (const [index, status] of ['已就绪', '制作中', '失败，合成编码失败', '失败，服务退出时中断', '待更新，文件已清理', '未生成，等待 agent 编排'].entries()) {
+    const button = entry(index + 1);
+    await expect(button).toBeInViewport({ ratio: 1 });
+    await expect(button).toHaveAccessibleName(new RegExp(status));
+    await expect(button).toHaveAttribute('title', new RegExp(status));
+    await expect(button).toHaveText('');
+    if (index === 0) await expect(button).toBeEnabled();
+    else await expect(button).toBeDisabled();
+    icons.add(await button.locator('svg').innerHTML());
+  }
+  expect(icons.size).toBe(5);
+  for (const state of ['validating', 'rendering', 'cleaning'] as const) {
+    active = state;
+    await expect(entry(2)).toHaveAccessibleName(new RegExp(`制作中，${state}`));
+    await expect(entry(2)).toBeDisabled();
+  }
+  await testInfo.attach('420px 窄侧栏预览状态', { body: await page.screenshot(), contentType: 'image/png' });
+  await page.getByRole('button', { name: '任务详情', exact: true }).click();
+  const problems = page.getByRole('region', { name: '待处理问题', exact: true });
+  await expect(problems.getByRole('heading', { name: '片段 3 合成失败', exact: true })).toBeVisible();
+  await expect(problems.getByText('片段 3：无法读取画面图层', { exact: true })).toBeVisible();
 });
 
 test('派生素材显示来源标记，并可逐级查看未关联本句的输入素材', async ({ page, project }) => {
