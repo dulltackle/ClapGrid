@@ -1,4 +1,4 @@
-import { SegmentScriptCell, SegmentMaterialsCell, SegmentOrderCell } from './segment-row.js';
+import { SegmentScriptCell, SegmentMaterialsCell, SegmentOrderCell, SegmentPreviewCell, SegmentPreviewHeader } from './segment-row.js';
 import { SegmentSpeechCell } from './segment-speech.js';
 import { PastePanel } from './paste-panel.js';
 import { Button, Input, NativeSelect, ContextMenu, ContextMenuTrigger, ContextMenuItem, AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from '@/components/ui/index.js';
@@ -12,7 +12,7 @@ import { DetailPanel } from './detail-panel.js';
 import { ProjectStylePanel } from './project-style-panel.js';
 import { VoicePanel } from './voice-panel.js';
 import { segmentFocusCoordinator, type FocusReturn } from './dialog-focus.js';
-import { TaskDetails, taskProgress, isTaskProblem, useExportTasks } from './export-tasks.js';
+import { TaskDetails, taskProgress, isTaskProblem, latestPreviewTask, useExportTasks } from './export-tasks.js';
 import { ExportSettingsPanel } from './export-settings.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
@@ -263,7 +263,7 @@ export function App() {
   }));
   useEffect(() => focusReturns.listen(), [focusReturns]);
   const rememberOrigin = (trigger: HTMLElement, detail: keyof typeof returnFocus.current) => {
-    returnFocus.current[detail] = focusReturns.capture(trigger, { replacementColumn: 'text', entryFallback: trigger.dataset.rowEntry === 'composed-preview' ? 'materials' : undefined });
+    returnFocus.current[detail] = focusReturns.capture(trigger, { replacementColumn: 'text' });
   };
   const openDetail = (next: typeof detail, trigger: HTMLElement) => { rememberOrigin(trigger, 'detail'); setDetail(next); };
   const closeDetail = () => focusReturns.close(returnFocus.current.detail, () => setDetail(null));
@@ -556,8 +556,8 @@ export function App() {
   });
   const exportTasks = exports.exports?.tasks ?? [];
   const composedPreviewStatus = visualPreviews.find(task => task.id === composedPreview?.id);
-  const exportProblems = [...exportTasks.slice(-1), ...segments.flatMap(segment =>
-    visualPreviews.filter(task => task.preview?.segmentId === segment.id).slice(-1))].filter(isTaskProblem);
+  const latestPreviews = segments.map(segment => latestPreviewTask(visualPreviews, segment.id)).filter(task => task !== undefined);
+  const exportProblems = [...exportTasks.slice(-1), ...latestPreviews].filter(isTaskProblem);
   const progress = taskProgress(speech, exportTasks, visualPreviews);
   const activeSpeech = speech?.tasks.find(task => task.state === 'running') ?? speech?.tasks.find(task => task.state === 'accepted');
   const speechOrder = segments.find(segment => segment.id === activeSpeech?.segmentId)?.order;
@@ -587,8 +587,7 @@ export function App() {
   const visualControls = {
     assets: status?.snapshot.assets ?? [],
     connected: !serviceConnectionError,
-    trayId, toggleTray: (id: string) => setTrayId(current => current === id ? null : id), previews: visualPreviews,
-    composed: (task: ExportTask, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); setComposedPreview(task); },
+    trayId, toggleTray: (id: string) => setTrayId(current => current === id ? null : id),
     preview: (assetId: string, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); setPreview(assetId); },
     rename: openAssetRename,
     associate: (id: string, trigger: HTMLElement) => { rememberOrigin(trigger, 'video'); void openVideoEditor(id); },
@@ -604,7 +603,7 @@ export function App() {
   const columns: ColDef<Segment>[] = [
     { headerName: '序号', field: 'order', width: orderWidth, cellClass: 'px-1!', headerClass: 'px-1!', cellRenderer: SegmentOrderCell,
       cellRendererParams: { suppressMouseEventHandling: cellControlMouse, actionsFor, drag, segmentEditingBusy: segmentEditingBusy || !!speechLock } },
-    { headerName: '文案', field: 'text', flex: 1, minWidth: 116, autoHeight: true, cellClass: 'px-1!', headerClass: 'px-2!',
+    { headerName: '文案', field: 'text', flex: 1, minWidth: compact ? 24 : 116, autoHeight: true, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: 'px-2!',
       cellRenderer: SegmentScriptCell,
       cellRendererParams: { query: searchOpen ? query : '', activeId: activeMatch, speechLock: scriptLock,
         editorFor: (data: Segment) => {
@@ -622,13 +621,16 @@ export function App() {
         if ((params.event.target as HTMLElement).closest('button')) return cellControlKeyboard(params);
         return ['Enter', 'F2', 'Backspace', 'Delete'].includes(params.event.key) || params.event.key.length === 1;
       } },
-    { headerName: '画面素材', colId: 'materials', width: compact ? 76 : 152, cellClass: 'px-1!', headerClass: 'px-2!', cellRenderer: SegmentMaterialsCell,
-      cellRendererParams: { ...visualControls, actionsFor, segmentEditingBusy, suppressMouseEventHandling: cellControlMouse } },
-    { headerName: '配音', colId: 'speech', width: compact ? 142 : 200, cellClass: 'px-1!', headerClass: 'px-2!', cellRenderer: SegmentSpeechCell,
+    { headerName: '配音', colId: 'speech', width: compact ? 132 : 200, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: 'px-2!', cellRenderer: SegmentSpeechCell,
       cellRendererParams: { actionsFor, segmentEditingBusy, playing, listening: inlineAudio, player: audioPlayer, stop: stopAudio,
         generate: requestSpeech, listen: toggleAudio, suppressMouseEventHandling: cellControlMouse,
         editPause: (expected: Segment, trigger: HTMLElement) => { rememberOrigin(trigger, 'pause'); setPauseEditor({ expected, value: String(expected.pause) }); },
         history: (id: string, trigger: HTMLElement) => { rememberOrigin(trigger, 'history'); setAudioHistory(id); } } },
+    { headerName: '画面素材', colId: 'materials', width: compact ? 66 : 128, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: compact ? 'px-1!' : 'px-2!', cellRenderer: SegmentMaterialsCell,
+      cellRendererParams: { ...visualControls, actionsFor, segmentEditingBusy, suppressMouseEventHandling: cellControlMouse } },
+    { headerName: '预览', colId: 'preview', width: 40, pinned: 'right', lockPinned: true, cellClass: 'px-0!', headerClass: 'px-1!', headerComponent: SegmentPreviewHeader, cellRenderer: SegmentPreviewCell,
+      cellRendererParams: { previews: visualPreviews, connected: !serviceConnectionError, suppressMouseEventHandling: cellControlMouse,
+        play: (task: ExportTask, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); setComposedPreview(task); } } },
   ];
   const searchStatus = !query ? '输入文案查找' : !matchedIds.length ? '无匹配片段' : activeMatch ? `第 ${matchedIds.indexOf(activeMatch) + 1} / ${matchedIds.length} 个匹配片段` : `${matchedIds.length} 个匹配片段，点击下一个定位`;
   const projectPath = status?.snapshot.project.directory.split(/[/\\]/).filter(Boolean) ?? [];
@@ -742,7 +744,6 @@ export function App() {
     {composedPreview && <DetailPanel title="片段合成预览" label="片段合成预览" restoreWithinLayer onClose={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))} restoreFocus={returnFocus.current.preview}>
       {composedPreviewStatus?.outputStatus === 'cleaned' ? <p role="status">{composedPreviewStatus.outputMessage}</p> : <>
         {!composedPreviewStatus?.current && <p role="status">相关输入已变化，此预览待更新，请让 agent 重新制作。</p>}
-        {composedPreview.preview?.subtitleIssue && <p>{composedPreview.preview.subtitleIssue}</p>}
         <video className="block max-h-[60dvh] w-full shrink-0" controls autoPlay src={composedPreview.output?.previewUrl ?? composedPreview.output?.url} onError={() => reportOperation('preview', '片段合成预览不可播放，请检查任务结果')} />
       </>}
       <Button variant="outline" onClick={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))}>关闭预览</Button>
@@ -816,8 +817,8 @@ export function App() {
       event.preventDefault();
     }}>{drag.indicator}<AgGridProvider modules={[AllCommunityModule]}><AgGridReact
       animateRows={false}
-      // 仅为占宽的滚动条预留空间，避免覆盖式滚动条常驻在行内控件上。
-      alwaysShowVerticalScroll={reserveScrollbarSpace}
+      // AG Grid 为覆盖式滚动条绘制 16px，预留这段宽度，避免遮住行末预览。
+      scrollbarWidth={reserveScrollbarSpace ? undefined : 16} alwaysShowVerticalScroll
       readOnlyEdit suppressClickEdit popupParent={document.body}
       selectionColumnDef={{ headerName: '', width: compact ? 36 : 44, headerClass: 'segment-check-header', cellClass: 'segment-check' }}
       rowSelection={{ mode: 'multiRow', selectAll: 'all', enableClickSelection: false, enableSelectionWithoutKeys: false }}

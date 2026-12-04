@@ -44,7 +44,7 @@ test('拖动手柄以 Enter 拾取、方向键定位，Esc 取消或 Enter 提�
   await expect.poll(async () => (await project.status()).snapshot.segments.map(item => item.id)).toEqual([b, a]);
 });
 
-for (const viewport of [{ width: 1200, height: 800 }, { width: 780, height: 579 }]) test(`原生 Tab 经过各行文案、画面和配音 ${viewport.width}`, async ({ page, project }) => {
+for (const viewport of [{ width: 1200, height: 800 }, { width: 780, height: 579 }]) test(`原生 Tab 按列顺序经过各行文案、配音和画面素材 ${viewport.width}`, async ({ page, project }) => {
   await page.setViewportSize(viewport); await project.seed(['A', 'B']); await page.goto(project.url);
   await page.locator('[row-index="0"] [col-id="text"]').focus();
   const visited: string[] = [];
@@ -52,11 +52,11 @@ for (const viewport of [{ width: 1200, height: 800 }, { width: 780, height: 579 
     await page.keyboard.press('Tab');
     const label = await page.evaluate(() => document.activeElement instanceof HTMLButtonElement ? document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent ?? '' : '');
     visited.push(label);
-    if (label === '片段 2 配音更多操作') break;
+    if (label === '片段 2 画面素材（0）') break;
   }
   expect(visited.filter(label => /画面素材|生成配音|配音更多操作|本行菜单/.test(label))).toEqual([
-    '片段 1 画面素材（0）', '生成配音', '片段 1 配音更多操作',
-    '片段 2 画面素材（0）', '生成配音', '片段 2 配音更多操作',
+    '生成配音', '片段 1 配音更多操作', '片段 1 画面素材（0）',
+    '生成配音', '片段 2 配音更多操作', '片段 2 画面素材（0）',
   ]);
 });
 

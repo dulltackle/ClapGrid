@@ -90,7 +90,7 @@ export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playin
       (pending || problem ? menu.current : listenButton.current)?.focus({ preventScroll: true });
       stop();
     }}>
-    <div className="flex items-center gap-0.5">
+    <div className="flex items-center gap-0.5 max-[600px]:gap-0">
     {recording && <>
       <Button ref={listenButton} data-row-entry="speech-listen" variant={showDuration || active ? 'outline' : 'ghost'} size="icon-sm"
         className={showDuration ? 'w-auto gap-1 px-2 tabular-nums text-ok hover:text-ok' : undefined}

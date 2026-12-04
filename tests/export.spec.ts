@@ -133,7 +133,7 @@ test('已打开的片段合成预览被替换后，面板显示文件已清理',
   };
   await generate();
   await page.goto(project.url);
-  await page.getByRole('button', { name: '播放片段 1 合成预览，已就绪' }).click();
+  await page.getByRole('button', { name: /片段 1 的片段合成预览，已就绪/ }).click();
   const player = page.getByRole('dialog', { name: '片段合成预览' });
   await expect(player.locator('video')).toBeVisible();
   await generate();

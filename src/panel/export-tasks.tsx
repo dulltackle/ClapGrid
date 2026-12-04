@@ -34,6 +34,8 @@ export function useExportTasks(onStatus: (status: ServiceStatus) => void) {
 
 type Progress = { label: string; task?: ExportTask };
 
+export const isTaskInProgress = (task: ExportTask) => ['accepted', 'validating', 'rendering', 'cleaning'].includes(task.state);
+
 export function taskProgress(speech: SpeechStatus | undefined, exports: ExportTask[], previews: ExportTask[]): Progress[] {
   const activeBatch = speech?.operations.filter(operation => operation.summary.pending > 0).at(-1);
   const speechActive = speech?.tasks.some(task => task.state === 'accepted' || task.state === 'running');
@@ -43,13 +45,17 @@ export function taskProgress(speech: SpeechStatus | undefined, exports: ExportTa
     progress.push({ label: `配音 ${completed}/${completed + pending}` });
   } else if (speechActive) progress.push({ label: '配音生成中' });
   for (const [label, tasks] of [['导出', exports], ['片段合成', previews]] as const) {
-    const task = tasks.filter(task => ['accepted', 'validating', 'rendering', 'cleaning'].includes(task.state)).at(-1);
+    const task = tasks.filter(isTaskInProgress).at(-1);
     if (task) progress.push({ label: `${label} ${task.completed}/${task.total}`, task });
   }
   return progress;
 }
 
 export const isTaskProblem = (task: ExportTask) => task.state === 'failed' || task.state === 'interrupted';
+
+export function latestPreviewTask(previews: ExportTask[], segmentId: string) {
+  return previews.filter(task => task.preview?.segmentId === segmentId && task.state !== 'cancelled').at(-1);
+}
 
 function formatLoudnessValue(value: number) { return value.toFixed(1).replace('-', '−'); }
 
