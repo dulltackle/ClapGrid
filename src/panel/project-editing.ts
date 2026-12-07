@@ -9,7 +9,7 @@ type Action = { signal: AbortSignal; apply: (update: () => void) => void };
 type Failure = (error: Error) => void;
 type Holding = { owner: Owner; session: EditSession; disconnected: boolean; onDisconnect: () => void };
 
-export function projectEditing(connect: () => Promise<EditSession>) {
+export function projectEditing(connect: (draftId?: string) => Promise<EditSession>) {
   let active = true;
   let generation = 0;
   let query = 0;
@@ -49,8 +49,8 @@ export function projectEditing(connect: () => Promise<EditSession>) {
       }
     }
   };
-  const acquire = async (owner: Owner, signal: AbortSignal, onDisconnect: () => void) => {
-    const session = await connect();
+  const acquire = async (owner: Owner, signal: AbortSignal, onDisconnect: () => void, draftId?: string) => {
+    const session = await connect(draftId);
     if (signal.aborted || !active) { await close(session); throw new Error('编辑已取消'); }
     const next: Holding = { owner, session, disconnected: false, onDisconnect };
     holding = next;
@@ -90,10 +90,10 @@ export function projectEditing(connect: () => Promise<EditSession>) {
       // AG Grid 的停止事件先于保存事件；只取消同一次、没有开始保存的编辑。
       queueMicrotask(() => { if (previous && holding === previous && !operation) void cancel('segments'); });
     },
-    begin(owner: Owner, ready: (status: ServiceStatus) => void, onDisconnect: () => void, failed: Failure) {
+    begin(owner: Owner, ready: (status: ServiceStatus) => void, onDisconnect: () => void, failed: Failure, draftId?: string) {
       if (holding) return Promise.resolve();
       return perform(owner, async action => {
-        const next = await acquire(owner, action.signal, onDisconnect);
+        const next = await acquire(owner, action.signal, onDisconnect, draftId);
         try { action.apply(() => ready(next.session.status)); }
         catch (error) {
           if (holding === next) holding = null;

@@ -4,6 +4,7 @@ import type { GridApi } from 'ag-grid-community';
 import { querySpeech, queryStatus, saveSegment } from '../shared/client.js';
 import { panelServiceUrl } from './service-url.js';
 import type { Segment, ServiceStatus, SpeechStatus } from '../shared/contracts.js';
+import type { HandoffMessage, HandoffResult } from '../shared/edit-handoff.js';
 import type { FocusIntent, segmentFocusCoordinator } from './dialog-focus.js';
 import type { ProjectEditing } from './project-editing.js';
 import type { SegmentNavigation } from './segment-navigation.js';
@@ -12,7 +13,7 @@ import type { TextCommit } from './text-editor.js';
 export { segmentTargets } from './segment-targets.js';
 
 type Destination = { id: string; column?: string; preventScroll?: boolean } | null;
-type Target = { projectId: string; focus?: FocusIntent };
+type Target = { projectId: string; draftId: string; focus?: FocusIntent };
 type Draft = {
   target: Target;
   id: string;
@@ -28,6 +29,10 @@ const dirtyDraft = (draft: Draft) => draft.text !== draft.base;
 const bindingLost = (error: Error) => /工作空间|服务身份/.test(error.message);
 const connectionFailure = (error: Error) => error instanceof TypeError || error.name === 'AbortError'
   ? new Error('编辑连接已断开，请重新保存或放弃。') : error;
+const digestText = async (text: string) => {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+};
 
 export function useSegmentInteraction({ editing, status, accept, acceptSpeech, canEdit, connectionError, failed, navigation, focus, grid }: {
   editing: ProjectEditing; status: ServiceStatus | undefined; accept: (status: ServiceStatus) => void;
@@ -152,7 +157,7 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
         if (value?.target === target && value.phase === 'ready' && !writing.current) {
           draftFailed(target, new Error('编辑连接已断开，请重新保存或放弃。'));
         }
-      }, cause => { rejected = cause; });
+      }, cause => { rejected = cause; }, target.draftId);
       if (waiting()) {
         const cause = rejected ?? new Error('项目正在处理其他操作，请重新保存或放弃。');
         if (newSegment) failed(connectionFailure(cause));
@@ -173,7 +178,7 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
     const snapshot = latest.current.status?.snapshot;
     const segment = grid()?.getRowNode(id)?.data;
     if (!snapshot || !segment) return;
-    const target: Target = { projectId: snapshot.project.id, focus: requested };
+    const target: Target = { projectId: snapshot.project.id, draftId: crypto.randomUUID(), focus: requested };
     const value: Draft = { target, id, segment, base: segment.text, text: segment.text, phase: 'waiting', composing: false };
     if (waitForGrant) return acquire(target, value);
     flushSync(() => {
@@ -212,11 +217,11 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
     return released;
   };
 
-  const write = async (value: Draft, retain: boolean) => {
+  const write = async (value: Draft, retain: boolean, handoff?: { id: string; baseHash: string }) => {
     let result: ServiceStatus | undefined;
     await editing.save('segments', { retain }, async (token, action) => {
-      const next = await saveSegment(panelServiceUrl(), { id: value.id, text: value.text }, token);
-      const speech = await querySpeech(panelServiceUrl()).catch(() => undefined);
+      const next = await saveSegment(panelServiceUrl(), { id: value.id, text: value.text }, token, handoff);
+      const speech = handoff ? undefined : await querySpeech(panelServiceUrl()).catch(() => undefined);
       action.apply(() => {
         ownedSnapshot.current = next;
         focus.acceptGridUpdate(() => { latest.current.accept(next); if (speech) acceptSpeech(speech); });
@@ -269,6 +274,73 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
     setNotice('');
     void leaveClean(value);
   };
+  const handoff = async (message: Exclude<HandoffMessage, { kind: 'cancel' }>, signal: AbortSignal): Promise<HandoffResult> => {
+    if (message.kind === 'probe') {
+      if (!current.current && lease.current) await lease.current;
+      const value = current.current;
+      return { kind: 'probe', draft: value ? { id: value.target.draftId, segmentId: value.id, order: value.segment.order } : null };
+    }
+    const version = lifetime.current;
+    const aborted = () => signal.aborted || version !== lifetime.current || Date.now() >= message.deadline;
+    const stillEditing = (value: Draft) => value.composing || (document.hasFocus() && document.activeElement === editorInput(value.id));
+    const messageDraftId = message.draft.id;
+    const failedHandoff = (message: string): HandoffResult => {
+      const value = current.current;
+      if (value?.target.draftId === messageDraftId && !aborted()) {
+        update({ ...value, problem: { text: value.text, message: `片段 ${value.segment.order}：${message}` } });
+      }
+      return { kind: 'failed', message };
+    };
+    while (!aborted()) {
+      const value = current.current;
+      const busy = writing.current || actionRunning.current || !!lease.current || editing.getState().busy;
+      if (value && (value.target.draftId !== message.draft.id || value.id !== message.draft.segmentId)) {
+        return { kind: 'failed', message: '编辑位置已改变，请核对当前草稿。' };
+      }
+      if (!value && !busy) return { kind: 'finished' };
+      if (Date.now() >= message.saveBy) return failedHandoff('等待文案交接超时，请保存并退出或放弃草稿。');
+      if (value && !busy && !stillEditing(value)) {
+        if (value.phase === 'blocked') return failedHandoff(value.problem?.message ?? '草稿无法提交，请复制或放弃。');
+        if (!dirtyDraft(value)) {
+          closeDraft(value, false);
+          await release(false);
+          return { kind: 'finished' };
+        }
+        if (value.phase === 'retry') {
+          update({ ...value, phase: 'waiting' });
+          await acquire(value.target);
+          const refreshed = current.current as Draft | null;
+          if (refreshed?.target === value.target && refreshed.phase !== 'ready') {
+            return failedHandoff(refreshed.problem?.message ?? '未能重新取得修改权。');
+          }
+          continue;
+        }
+        if (value.phase !== 'ready') return failedHandoff('未能确认文案修改权。');
+        const [baseHash, savedHash] = await Promise.all([digestText(value.base), digestText(value.text)]);
+        if (aborted() || Date.now() >= message.saveBy || current.current !== value || lease.current
+          || writing.current || actionRunning.current || editing.getState().busy || stillEditing(value)) continue;
+        writing.current = true; setSaving(true);
+        let saved;
+        try {
+          saved = await write(value, true, { id: message.id, baseHash });
+        } finally {
+          if (version === lifetime.current) { writing.current = false; setSaving(false); }
+        }
+        if (!saved || current.current?.target !== value.target) {
+          return failedHandoff(current.current?.problem?.message ?? '未能确认文案已保存。');
+        }
+        if (aborted()) {
+          update({ ...value, base: value.text, phase: editing.getState().editing ? 'ready' : 'retry' });
+          return { kind: 'failed', message: '文案交接已停止。' };
+        }
+        closeDraft(value, false);
+        await release(false);
+        return { kind: 'finished', savedHash };
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, 40));
+    }
+    return { kind: 'failed', message: '文案交接已停止。' };
+  };
   const perform = async (work: (savedTarget: (target: Segment) => Segment) => Promise<void>) => {
     const value = current.current;
     if (actionRunning.current || writing.current || editing.getState().busy || value?.composing || value?.phase === 'waiting' || value?.phase === 'blocked') return;
@@ -315,7 +387,8 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
     requestAnimationFrame(() => returnFocus(value, requested));
   };
   return {
-    draft, dirty, deleted, acquiring, saving, finishing: finishing || releasing, draftStatus, draftError: draft?.problem?.message ?? '', notice, returnToDraft, begin, canStart, perform, discard,
+    draft, dirty, deleted, acquiring, saving, finishing: finishing || releasing, draftStatus, draftError: draft?.problem?.message ?? '', notice, returnToDraft, begin, canStart, perform, discard, handoff,
+    saveAndExit: () => requestSave(moveTo(null)),
     activate: (target: Target) => {
       const requested = target.focus;
       target.focus = undefined;
