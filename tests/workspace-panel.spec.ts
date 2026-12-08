@@ -102,13 +102,15 @@ test('同一聊天提交九段配音时交接面板草稿并使用最后输入',
   const latest = '第 1 段口播，加上最后补写的字';
   await editor.fill(latest);
   await expect.poll(async () => (await queryStatus(url)).modification?.owner).toBe('user');
-  const panelSession = await context.newCDPSession(page);
-  await panelSession.send('Emulation.setFocusEmulationEnabled', { enabled: false });
   const chat = await context.newPage();
   await chat.setContent('<input aria-label="聊天输入">');
   await chat.bringToFront();
-  await chat.getByLabel('聊天输入').focus();
-  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
+  const chatInput = chat.getByLabel('聊天输入');
+  await chatInput.focus();
+  await expect(chatInput).toBeFocused();
+  // 无头 Chrome 131 切换页签后仍报告面板有焦点。模拟宿主失焦并保留真实的活动元素。
+  await page.evaluate(() => { Object.defineProperty(document, 'hasFocus', { value: () => false }); });
+  expect(await editor.evaluate(element => document.activeElement === element)).toBe(true);
   const args = { requestId: randomUUID(), mode: 'generate', scope: { kind: 'ids', ids } };
   const submit = () => callTool('clapgrid_submit_speech_batch', args);
   const result = await submit();
@@ -116,7 +118,7 @@ test('同一聊天提交九段配音时交接面板草稿并使用最后输入',
   await expect(editor).toHaveCount(0);
   await expect.poll(() => speechControl.requests.map(request => request.text)).toEqual([latest, ...texts.slice(1)]);
   expect((await queryStatus(url)).snapshot.segments[0]?.text).toBe(latest);
-  await expect(chat.getByLabel('聊天输入')).toBeFocused();
+  await expect(chatInput).toBeFocused();
   expect((await submit()).structuredContent).toMatchObject({ id: (result.structuredContent as SpeechBatchResult).id, summary: { existing: 9 } });
   expect(speechControl.requests).toHaveLength(9);
 });
@@ -220,6 +222,13 @@ test('改稿准备读到最新草稿，过时改稿逐项拒绝，另一行仍�
   await otherPanel.goto(url);
   await page.goto(url);
   const editor = await editText(page, a!.id);
+  const editAfterHandoff = async (text: string) => {
+    // 等面板主动发起新的查询，避免点中即将应用迟到修改锁的文案单元格。
+    const refresh = await page.waitForRequest(request => request.url() === `${url}/api/status`);
+    const response = await refresh.response();
+    expect((await response?.json())?.modification).toBeNull();
+    await (await editText(page, a!.id)).fill(text);
+  };
   await editor.fill('改稿前的用户补充');
   await expect.poll(async () => (await queryStatus(url)).modification?.owner).toBe('user');
   expect((await modify(b!, '来自另一聊天', otherThreadId)).isError).toBe(true);
@@ -232,27 +241,27 @@ test('改稿准备读到最新草稿，过时改稿逐项拒绝，另一行仍�
   expect((await queryStatus(url)).modification).toBeNull();
   await expect(destination).toBeFocused();
 
-  await (await editText(page, a!.id)).fill('准备后补入的新事实');
+  await editAfterHandoff('准备后补入的新事实');
   await destination.focus();
   expect((await modify(latest, '基于旧内容的改稿')).structuredContent).toMatchObject({
     summary: { applied: 0, changed: 1 },
     results: [{ outcome: 'changed', current: { id: a!.id, text: '准备后补入的新事实' } }],
   });
-  await (await editText(page, a!.id)).fill('继续编辑同一句');
+  await editAfterHandoff('继续编辑同一句');
   await destination.focus();
   expect((await modify(b!, '只改另一句')).structuredContent).toMatchObject({ summary: { applied: 1 } });
   expect((await queryStatus(url)).snapshot.segments.map(segment => segment.text)).toEqual(['继续编辑同一句', '只改另一句']);
 
   const phrase = { kind: 'query', textContains: '另一句' };
   const expected = (await callTool('clapgrid_query_segments', { scope: phrase })).structuredContent as SegmentQueryResult;
-  await (await editText(page, a!.id)).fill('手动补入另一句');
+  await editAfterHandoff('手动补入另一句');
   await destination.focus();
   const changedSelection = await callTool('clapgrid_process_segments', { scope: phrase, expected: expected.segments, action: { kind: 'edit', text: '批量改稿' } });
   expect(changedSelection.isError).toBe(true);
   expect(JSON.stringify(changedSelection.content)).toContain('目标集合已变化');
   expect((await queryStatus(url)).snapshot.segments.map(segment => segment.text)).toEqual(['手动补入另一句', '只改另一句']);
 
-  await (await editText(page, a!.id)).fill('刚写进的关键词');
+  await editAfterHandoff('刚写进的关键词');
   await destination.focus();
   const preparedByQuery = await callTool('clapgrid_prepare_edit', { scope: { kind: 'query', textContains: '关键词' } });
   expect(preparedByQuery.structuredContent).toMatchObject({ segments: [{ id: a!.id, text: '刚写进的关键词' }] });
