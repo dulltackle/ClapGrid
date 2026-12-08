@@ -122,7 +122,12 @@ function EmptyProject({ message }: { message: string }) { return <span>{message}
 export function App() {
   const [reserveScrollbarSpace] = useState(verticalScrollbarTakesSpace);
   const compact = useSyncExternalStore(listenToPanelWidth, () => compactPanel.matches);
-  const [editing] = useState(() => projectEditing(() => beginEdit(panelServiceUrl())));
+  const table = useRef<TableSession | null>(null);
+  const [editing] = useState(() => projectEditing(draftId => {
+    const tableId = table.current?.handoff ? table.current.tableId : undefined;
+    const url = panelServiceUrl();
+    return beginEdit(url, draftId && tableId ? { tableId, draftId } : undefined);
+  }));
   const editState = useSyncExternalStore(editing.subscribe, editing.getState);
   const [detail, setDetail] = useState<'more' | 'voice' | 'paste' | 'tasks' | 'style' | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -189,7 +194,6 @@ export function App() {
   const [deleteTargets, setDeleteTargets] = useState<{ targets: Segment[]; origin: FocusReturn } | null>(null);
   const [selectionState, setSelectionState] = useState('正在连接勾选…');
   const [connectionVersion, setConnectionVersion] = useState(0);
-  const table = useRef<TableSession | null>(null);
   const selectionVersion = useRef(0);
   const [operationErrors, setOperationErrors] = useState<Partial<Record<'project' | 'speech' | 'voice' | 'video' | 'audio' | 'preview' | 'settings', string>>>({});
   const reportOperation = (kind: keyof typeof operationErrors, message = '') => setOperationErrors(previous => ({ ...previous, [kind]: message }));
@@ -325,7 +329,8 @@ export function App() {
   }));
   useEffect(() => () => navigation.dispose(), [navigation]);
   const segmentDetail = useSegmentInteraction({ editing, status, accept: setStatus, acceptSpeech: setSpeech, failed, navigation, focus: focusReturns, grid: () => grid.current,
-    canEdit: () => !panelRestore && !!status && !serviceConnectionError && !status.taskLocked && !speech?.locked && !exports.exports?.locked,
+    canEdit: () => !panelRestore && !!status && !serviceConnectionError && !status.taskLocked && !speech?.locked && !exports.exports?.locked
+      && (!window.location.pathname.startsWith('/binding/') || !!table.current),
     connectionError: serviceConnectionError,
   });
   navigationView.current = segmentDetail;
@@ -436,7 +441,7 @@ export function App() {
     let active = true;
     let connection: TableSession | undefined;
     setSelectionState('正在连接勾选…');
-    void connectTable(panelServiceUrl()).then(next => {
+    void connectTable(panelServiceUrl(), (message, signal) => navigationView.current!.handoff(message, signal)).then(next => {
       if (!active) { void next.close(); return; }
       connection = next; table.current = next;
       if (panelRestoreCancelled.current) synchronizeSelection(grid.current?.getSelectedRows().map(segment => segment.id) ?? []);
@@ -900,6 +905,11 @@ export function App() {
           if (segmentDetail.deleted) { rememberOrigin(event.currentTarget, 'draft'); setDeletedDraftOpen(true); }
           else segmentDetail.returnToDraft();
         }}>回到草稿</Button>}
+        {segmentDetail.draft && segmentDetail.draftError && !segmentDetail.deleted && <>
+          {segmentDetail.draft.phase !== 'blocked' && <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving} onClick={segmentDetail.saveAndExit}>保存并退出</Button>}
+          <Button variant="ghost" size="sm" onClick={() => { void navigator.clipboard.writeText(segmentDetail.draft!.text).catch(failed); }}>复制草稿</Button>
+          <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving} onClick={segmentDetail.discard}>放弃草稿</Button>
+        </>}
         {progress.length > 0 && <span role="status" className="text-running">{progress.map(task => task.label).join(' · ')}</span>}
         <div className={`flex min-w-0 grow items-center justify-between gap-1 ${speechProblems.length ? 'basis-full' : ''}`}>
           <div role="status" className="min-w-0">

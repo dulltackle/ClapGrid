@@ -1,4 +1,6 @@
 import { projectModification } from './project-modification.js';
+import { editHandoff, type InlineEdit, type PanelHandoffConnection } from './edit-handoff.js';
+import { handoffResultSchema, textHashSchema } from '../shared/edit-handoff.js';
 import { SERVICE_CLEANUP_MS, beforeServiceDeadline, ServiceCleanupError } from '../service-cleanup.js';
 import { loadPanelRelease, panelDocument, type PanelRelease } from './panel-releases.js';
 import { buildIdentity } from '../build-identity.js';
@@ -8,7 +10,7 @@ import { mediaScope, startMediaGuardian } from '../business/media-guardian.js';
 import { z } from 'zod';
 import { localSpeechRuntime } from './speech-config.js';
 import type { SpeechRuntime } from '../business/speech.js';
-import { createHmac, randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFileSync, readdirSync, openSync, fstatSync, createReadStream, constants, closeSync, writeFileSync, renameSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
@@ -16,10 +18,19 @@ import { claimProjectService } from '../business/service-ownership.js';
 import { openBusiness } from '../business/index.js';
 import { ExportFileCleanedError } from '../business/export-files.js';
 import { setBackgroundMusicSchema } from '../shared/contracts.js';
+import { speechBatchSchema, submitSpeechSchema, voiceSchema, updateExportSettingsSchema, type SegmentScope } from '../shared/contracts.js';
 import { checkPageSchema, pageFramesSchema, contactSheetSchema, importPageSchema, setProjectStyleSchema, submitExportSchema, exportTaskRequestSchema, renameMaterialSchema, importMaterialSchema, importVideoSchema, addSegmentSchema, editSegmentSchema, batchSchema, segmentQuerySchema, selectionSchema, scopedOperationSchema, type ServiceStatus } from '../shared/contracts.js';
 
 /** 心跳复用宿主工作空间核对结果的最长时间。 */
 const HEARTBEAT_HOST_CHECK_MS = 5000;
+const handoffEditSchema = editSegmentSchema.extend({ baseHash: textHashSchema });
+const codexEditSchemas: Record<string, z.ZodType | undefined> = {
+  '/api/codex/background-music': setBackgroundMusicSchema, '/api/codex/project-style': setProjectStyleSchema,
+  '/api/codex/import-style': importPageSchema, '/api/codex/import-page': importPageSchema,
+  '/api/codex/export-settings': updateExportSettingsSchema, '/api/codex/rename-material': renameMaterialSchema,
+  '/api/codex/import-material': importMaterialSchema, '/api/codex/import-video': importVideoSchema,
+  '/api/codex/modify': batchSchema, '/api/codex/process': scopedOperationSchema,
+};
 
 export interface ServiceOptions {
   projectDirectory: string;
@@ -128,15 +139,17 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
       application: 'clapgrid', apiVersion: 1, instanceId, pid: process.pid, buildIdentity, activePanelIdentity, idleStopSupported: true,
       startedAt, snapshot: business.getSnapshot(), ...business.getActivity(),
     });
-    const tableSessions = new Map<string, { binding: string; close: () => void }>();
+    const tableSessions = new Map<string, PanelHandoffConnection & { close: () => void }>();
+    const modification = projectModification(business, status);
+    const handoff = editHandoff(tableSessions, business.getActivity, modification.userSession,
+      segmentId => business.getSnapshot().segments.find(segment => segment.id === segmentId)?.text);
     const finishTable = (id: string) => {
       business.disconnectTable(id);
       panelActivity.delete(id);
       const close = tableSessions.get(id);
       tableSessions.delete(id);
-      close?.close();
+      if (close) { handoff.disconnect(close); close.close(); }
     };
-    const modification = projectModification(business, status);
     closeConnections = () => {
       const errors: unknown[] = [];
       const revoke = (run: () => void) => { try { run(); } catch (error) { errors.push(error); } };
@@ -208,6 +221,19 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
       const json = (body: unknown) => {
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         response.end(JSON.stringify(body, (key, value) => bindingPrefix && (key === 'url' || key === 'previewUrl') && typeof value === 'string' && /^\/(api|media)\//.test(value) ? `${bindingPrefix}${value}` : value));
+      };
+      const runCodex = <T,>(work: () => T) => handoff.run(bindingPrefix, response, verifyBinding, work);
+      const captureTargets = (scope: SegmentScope | z.infer<typeof speechBatchSchema>['scope']) => {
+        if (scope.kind !== 'selected' && scope.kind !== 'query') return undefined;
+        const result = business.querySegments(scope, tableOwner);
+        if (result.availability !== 'available') throw new Error(result.message);
+        return {
+          ids: result.segments.map(segment => segment.id),
+          tableId: scope.kind === 'selected' ? scope.tableId ?? result.tables[0]?.tableId : undefined,
+        };
+      };
+      const checkTable = (targets: ReturnType<typeof captureTargets>) => {
+        if (targets?.tableId) business.assertTableOwner(targets.tableId, tableOwner);
       };
       if (path === '/api/identity' && request.method === 'GET') {
         json({ application: 'clapgrid', workspace, projectDirectory: business.getSnapshot().project.directory,
@@ -292,7 +318,8 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
         finally { clearTimeout(timer); }
         return;
       }
-      if (path === '/api/page/check' || path === '/api/page/frames' || path === '/api/exports/contact-sheet' || path === '/api/visual-previews/submit' || path === '/api/exports/submit'  || path === '/api/exports/cancel') {
+      const actionPath = path.replace(/^\/api\/codex\//, '/api/');
+      if (actionPath === '/api/page/check' || actionPath === '/api/page/frames' || path === '/api/exports/contact-sheet' || actionPath === '/api/visual-previews/submit' || actionPath === '/api/exports/submit' || path === '/api/exports/cancel') {
         if (request.method !== 'POST') { reject(405, '请使用 POST。'); return; }
         if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') { reject(415, '请使用 application/json。'); return; }
         const timeout = setTimeout(() => request.destroy(), 5000);
@@ -303,29 +330,39 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
             if (size > 4096) { reject(413, '请求内容过大'); return; }
             chunks.push(Buffer.from(chunk));
           }
+          clearTimeout(timeout);
           const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           await verifyBinding();
-          if (path === '/api/page/check' || path === '/api/page/frames' || path === '/api/exports/contact-sheet') {
-            clearTimeout(timeout);
+          if (response.destroyed) return;
+          if (actionPath === '/api/page/check' || actionPath === '/api/page/frames' || path === '/api/exports/contact-sheet') {
             const controller = new AbortController();
             const abort = () => controller.abort();
             response.once('close', abort);
             try {
               if (response.destroyed) return;
               const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10 * 60 * 1000)]);
-              const result = path === '/api/exports/contact-sheet'
-                ? await business.contactSheet(contactSheetSchema.parse(input), signal)
-                : await business.inspectPage((path === '/api/page/check' ? checkPageSchema : pageFramesSchema).parse(input), signal);
-              if (!response.destroyed) json(result);
+              if (path === '/api/exports/contact-sheet') {
+                const result = await business.contactSheet(contactSheetSchema.parse(input), signal);
+                if (!response.destroyed) json(result);
+              } else {
+                const parsed = (actionPath === '/api/page/check' ? checkPageSchema : pageFramesSchema).parse(input);
+                const inspect = () => business.inspectPage(parsed, signal);
+                const result = path === actionPath ? await inspect() : await runCodex(inspect);
+                if (!response.destroyed) json(result);
+              }
             } finally { response.off('close', abort); }
-          } else if (path === '/api/visual-previews/submit') { json(business.submitPreview(z.object({ segmentId: z.uuid() }).strict().parse(input).segmentId)); }
-          else if (path.endsWith('/submit')) { submitExportSchema.parse(input); json(business.submitExport()); }
+          } else if (actionPath === '/api/visual-previews/submit' || actionPath === '/api/exports/submit') {
+            const segmentId = actionPath === '/api/visual-previews/submit' ? z.object({ segmentId: z.uuid() }).strict().parse(input).segmentId : undefined;
+            if (!segmentId) submitExportSchema.parse(input);
+            const submit = () => segmentId ? business.submitPreview(segmentId) : business.submitExport();
+            json(path === actionPath ? submit() : await runCodex(submit));
+          }
           else { json(business.cancelExport(exportTaskRequestSchema.parse(input).taskId)); }
         } catch (error) { if (!response.destroyed) reject(error instanceof ExportFileCleanedError ? 410 : 400, error instanceof Error ? error.message : '导出请求未受理'); }
         finally { clearTimeout(timeout); }
         return;
       }
-      if (path === '/api/speech/submit' || path === '/api/speech/voice' || path === '/api/speech/batch') {
+      if (actionPath === '/api/speech/submit' || actionPath === '/api/speech/voice' || actionPath === '/api/speech/batch') {
         if (request.method !== 'POST') { reject(405, '请使用 POST。'); return; }
         if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') { reject(415, '请使用 application/json。'); return; }
         const timeout = setTimeout(() => request.destroy(), 5000);
@@ -336,9 +373,31 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
             if (size > 16384) { reject(413, '请求内容过大'); return; }
             chunks.push(Buffer.from(chunk));
           }
+          clearTimeout(timeout);
           const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           await verifyBinding();
-          json(path.endsWith('/batch') ? business.submitSpeechBatch(input, tableOwner) : path.endsWith('/submit') ? business.submitSpeech(input) : business.setVoice(input));
+          if (response.destroyed) return;
+          if (actionPath.endsWith('/batch')) {
+            const parsed = speechBatchSchema.parse(input);
+            const replay = business.replaySpeechBatch(parsed);
+            if (replay) { json(replay); return; }
+            const targets = path !== actionPath ? captureTargets(parsed.scope) : undefined;
+            const submit = () => {
+              checkTable(targets);
+              return business.submitSpeechBatch(parsed, tableOwner, targets?.ids);
+            };
+            json(path === actionPath ? submit() : await runCodex(submit));
+          } else if (actionPath.endsWith('/submit')) {
+            const parsed = submitSpeechSchema.parse(input);
+            const replay = business.replaySpeech(parsed);
+            if (replay) { json(replay); return; }
+            const submit = () => business.submitSpeech(parsed);
+            json(path === actionPath ? submit() : await runCodex(submit));
+          } else {
+            const voice = voiceSchema.parse(input);
+            const saveVoice = () => business.setVoice(voice);
+            json(path === actionPath ? saveVoice() : await runCodex(saveVoice));
+          }
         } catch (error) { if (!response.destroyed) reject(409, error instanceof Error ? error.message : '配音请求未受理'); }
         finally { clearTimeout(timeout); }
         return;
@@ -346,14 +405,22 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
       if (path === '/api/table-session') {
         if (request.method !== 'POST') { reject(405, '请使用 POST 连接表格。'); return; }
         const tableId = business.connectTable(tableOwner);
+        const supportsHandoff = !!bindingPrefix && url.searchParams.get('handoff') === '1';
         response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
-        response.write(JSON.stringify({ tableId }) + '\n');
+        response.write(JSON.stringify({ tableId, ...(supportsHandoff && { handoff: 1 }) }) + '\n');
         const timer = heartbeat(() => finishTable(tableId));
-        tableSessions.set(tableId, { binding: bindingPrefix, close: () => { clearInterval(timer); response.end(); } });
+        tableSessions.set(tableId, {
+          binding: bindingPrefix,
+          close: () => { clearInterval(timer); response.end(); },
+          sendHandoff: supportsHandoff ? message => {
+            if (response.destroyed || response.writableEnded) throw new Error('面板连接已断开。');
+            response.write(JSON.stringify(message) + '\n');
+          } : undefined,
+        });
         response.on('close', () => finishTable(tableId));
         return;
       }
-      if (path === '/api/table-session/release' || path === '/api/table-selection' || path === '/api/segments/query') {
+      if (path === '/api/table-session/release' || path === '/api/table-selection' || path === '/api/segments/query' || path === '/api/table-handoff' || path === '/api/codex/prepare-edit') {
         if (request.method !== 'POST') { reject(405, '请使用 POST。'); return; }
         if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') { reject(415, '请求必须使用 application/json。'); return; }
         const timeout = setTimeout(() => request.destroy(), 5000);
@@ -364,10 +431,24 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
             if (size > 8 * 1024 * 1024) { reject(413, '请求内容过大。'); return; }
             chunks.push(Buffer.from(chunk));
           }
+          clearTimeout(timeout);
           const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           await verifyBinding();
+          if (response.destroyed) return;
           if (path === '/api/segments/query') {
             json(business.querySegments(segmentQuerySchema.parse(input).scope, tableOwner));
+          } else if (path === '/api/codex/prepare-edit') {
+            const { scope } = segmentQuerySchema.parse(input);
+            const targets = scope.kind === 'selected' ? captureTargets(scope) : undefined;
+            json(await runCodex(() => {
+              const activity = business.getActivity();
+              if (activity.modification || activity.taskLocked) throw new Error('项目正被编辑或任务占用，无法准备改稿。');
+              checkTable(targets);
+              return business.querySegments(targets ? { kind: 'ids', ids: targets.ids } : scope, tableOwner);
+            }));
+          } else if (path === '/api/table-handoff') {
+            const { tableId, id, result } = z.object({ tableId: z.uuid(), id: z.uuid(), result: handoffResultSchema }).strict().parse(input);
+            json({ accepted: handoff.reply(tableId, bindingPrefix, id, result) });
           } else if (path === '/api/table-selection') {
             const { tableId, ids } = selectionSchema.parse(input);
             business.selectSegments(tableId, ids, tableOwner); json({ updated: true });
@@ -376,13 +457,39 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
             business.assertTableOwner(tableId, tableOwner);
             finishTable(tableId); json({ released: true });
           }
-        } catch { if (!response.destroyed) reject(400, '查询或勾选请求无效，表格连接可能已断开。'); }
+        } catch (error) { if (!response.destroyed) reject(400, path === '/api/codex/prepare-edit' && error instanceof Error ? error.message : '查询或勾选请求无效，表格连接可能已断开。'); }
         finally { clearTimeout(timeout); }
         return;
       }
-      const modificationContext = { request, response, binding: bindingPrefix, verifyBinding };
+      let targets: ReturnType<typeof captureTargets>;
+      const modificationContext = {
+        request, response, binding: bindingPrefix, verifyBinding,
+        claimHandoffSave: (inline: InlineEdit | undefined, id: string, input: unknown) => {
+          const parsed = handoffEditSchema.safeParse(input);
+          return path === '/api/segments/edit' && parsed.success && handoff.claimSave(bindingPrefix, inline, id, parsed.data.id);
+        },
+        acquireCodex: bindingPrefix ? (input: unknown, acquire: () => string) => {
+          if (!codexEditSchemas[path]?.safeParse(input).success) return Promise.resolve(acquire());
+          if (path === '/api/codex/process') {
+            const { scope } = scopedOperationSchema.parse(input);
+            if (scope.kind === 'selected') targets = captureTargets(scope);
+          }
+          return runCodex(() => { checkTable(targets); return acquire(); });
+        } : undefined,
+      };
       if (path === '/api/edit-session') {
-        modification.openSession(modificationContext, () => verifyBinding(threadId => readHeartbeatWorkspace(threadId, bindingPrefix)));
+        const tableId = url.searchParams.get('tableId');
+        const draftId = url.searchParams.get('draftId');
+        let inline;
+        if (tableId !== null || draftId !== null) {
+          const parsed = z.object({ tableId: z.uuid(), draftId: z.uuid() }).safeParse({ tableId, draftId });
+          const table = parsed.success ? tableSessions.get(parsed.data.tableId) : undefined;
+          if (!parsed.success || !bindingPrefix || table?.binding !== bindingPrefix || !table.sendHandoff) {
+            reject(409, '原位文案编辑的面板连接已失效，请关闭重开。'); return;
+          }
+          inline = parsed.data;
+        }
+        modification.openSession(modificationContext, () => verifyBinding(threadId => readHeartbeatWorkspace(threadId, bindingPrefix)), inline);
         return;
       }
       if (path === '/api/edit-session/release') {
@@ -408,7 +515,7 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
         }, upload ? 'application/octet-stream' : 'application/json');
         return;
       }
-      if (path === '/api/codex/project-style' || path === '/api/project-style' || path === '/api/codex/import-style' || path === '/api/style/import' || path === '/api/codex/import-page' || path === '/api/page/import' || (path === '/api/export-settings' && request.method !== 'GET') || path === '/api/codex/export-settings' || path === '/api/material/rename' || path === '/api/codex/rename-material' || path === '/api/material/import' || path === '/api/codex/import-material' || path === '/api/video/import' || path === '/api/codex/import-video' || path === '/api/segments/add' || path === '/api/segments/edit' || path === '/api/codex/modify' || path === '/api/segments/modify' || path === '/api/codex/process') {
+      if (Object.hasOwn(codexEditSchemas, path) || path === '/api/project-style' || path === '/api/style/import' || path === '/api/page/import' || (path === '/api/export-settings' && request.method !== 'GET') || path === '/api/material/rename' || path === '/api/material/import' || path === '/api/video/import' || path === '/api/segments/add' || path === '/api/segments/edit' || path === '/api/segments/modify') {
         const codex = path.startsWith('/api/codex/');
         await modification.handle(modificationContext, codex ? 'codex' : 'user', async (token, input) => {
           if (path === '/api/codex/project-style' || path === '/api/project-style') {
@@ -448,7 +555,8 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
             const parsed = scopedOperationSchema.safeParse(input);
             if (!parsed.success) return { status: 400, error: '请提供明确范围、查询快照和有效操作。' };
             try {
-              return { data: await business.processScope(token, parsed.data, tableOwner) };
+              checkTable(targets);
+              return { data: await business.processScope(token, parsed.data, tableOwner, targets?.ids) };
             } catch (error) { return { status: 409, error: (error as Error).message }; }
           } else if (codex || path === '/api/segments/modify') {
             const parsed = batchSchema.safeParse(input);
@@ -459,6 +567,12 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
               const parsed = addSegmentSchema.safeParse(input);
               if (!parsed.success) return { status: 400, error: '请提供文案，不允许提交其他字段。' };
               business.addSegment(parsed.data.text, token);
+            } else if (request.headers['x-edit-handoff']) {
+              const { id, text, baseHash } = handoffEditSchema.parse(input);
+              const current = business.getSnapshot().segments.find(segment => segment.id === id);
+              if (!current) return { status: 409, error: '口播片段已删除，草稿仍保留，请复制后放弃。' };
+              if (createHash('sha256').update(current.text).digest('hex') !== baseHash) return { status: 409, error: '文案已被其他操作修改，草稿仍保留，请复制后放弃。' };
+              business.editSegment(id, text, token);
             } else {
               const parsed = editSegmentSchema.safeParse(input);
               if (!parsed.success) return { status: 400, error: '请提供有效的片段身份及文案，不允许修改其他状态。' };

@@ -5,7 +5,7 @@ import { readHostWorkspace, hostThreadId } from '../host-workspace.js';
 import { bindWorkspace } from '../workspace-service.js';
 import { z } from 'zod';
 import { setBackgroundMusicSchema } from '../shared/contracts.js';
-import { setBackgroundMusic } from '../shared/client.js';
+import { prepareEdit, setBackgroundMusic } from '../shared/client.js';
 import { checkPageSchema, pageFramesSchema, contactSheetSchema, exportTaskRequestSchema, submitExportSchema, speechBatchSchema, updateExportSettingsSchema, submitSpeechSchema, voiceSchema, importPageSchema, setProjectStyleSchema, importMaterialSchema, importVideoSchema, batchSchema, segmentQuerySchema, scopedOperationSchema } from '../shared/contracts.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { RootsListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -95,7 +95,7 @@ export function createBusinessMcp(url?: string) {
       'edit 必须提供 text（文案），空字符串清空。',
       'pause 操作携带 {expected,seconds}，设置 0～5 秒的开口前停顿，最多两位小数。修改后现有编排和片段合成预览待更新，原配音仍有效。任务锁期间拒绝修改。',
       'videos 操作携带完整 expected 和按顺序排列的 videos: [{assetId,start}]，空数组解除全部关联。快照的 video 保存第一份素材，additionalVideos 保存其余素材。旧 video 操作替换全部关联，携带完整 expected、assetId 和 start（秒）；assetId 为 null 解除关联，使用同一 assetId 可只调整起点。两种兼容写入口都确认素材归属并清空旧编排，须继续显式 composition 后才能制作。',
-      'paste 按非空行创建片段。reorder 必须提供查询时项目顺序 expectedIds 和全部身份的新顺序 ids。修改或删除必须携带查询所得完整 expected 片段快照。用户编辑时立即拒绝，目标变化或删除逐项跳过。以最终结果确认提交，断线后先查询，不自动重试。',
+      'paste 按非空行创建片段。reorder 必须提供查询时项目顺序 expectedIds 和全部身份的新顺序 ids。修改或删除必须携带完整 expected 片段快照。同一聊天可自动交接原位文案。根据原文拟稿前先调用 clapgrid_prepare_edit；提交发现文案变化时重新读取并重新拟稿，不能给旧改稿换快照后提交。目标变化或删除逐项跳过。断线后先查询，不自动重试。',
     ].join(' '),
     inputSchema: batchSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
@@ -119,8 +119,20 @@ export function createBusinessMcp(url?: string) {
       return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : '查询失败' }] };
     }
   });
+  server.registerTool('clapgrid_prepare_edit', {
+    description: '收到用户的具体改稿指令且需要依据原文拟稿时，先按指定范围交接同一聊天的原位文案编辑，返回最新目标片段和快照。可能保存面板草稿，完成后不持有修改权。普通讨论和查询使用 clapgrid_query_segments。根据返回的文案生成改稿，再提交对应快照；提交若遇到文案变化，应在原范围内重新读取并重新拟稿。',
+    inputSchema: segmentQuerySchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async ({ scope }, extra) => {
+    try {
+      const result = await prepareEdit(await connection(extra._meta), scope, extra.signal);
+      return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : '未能准备改稿，请核对面板草稿。' }] };
+    }
+  });
   server.registerTool('clapgrid_process_segments', {
-    description: '按明确范围修改文案或删除片段。edit 必须提供 text，空字符串清空。必须携带查询得到的 expected 片段快照；提交时固定目标，后续勾选变化不影响操作。空选择/断开拒绝，新增勾选未查询过则拒绝；内容过时逐项跳过。不会自动扩大范围或重试。',
+    description: '按明确范围修改文案或删除片段。edit 必须提供 text，空字符串清空。提交会交接同一聊天的原位草稿；依赖原文的改稿先用 clapgrid_prepare_edit 再拟稿。必须携带 expected 片段快照；提交时固定目标，后续勾选变化不影响操作。空选择/断开拒绝，新增勾选未查询过则拒绝；内容过时逐项跳过。不会自动扩大范围或重试。',
     inputSchema: scopedOperationSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   }, async (input, extra) => {
@@ -153,14 +165,14 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_check_page', {
-    description: '对当前口播片段的页面图层执行制作者自检，返回文字停留、出框、字幕遮挡和跨实例确定性警告。layerIndex 是编排 layers 的零基下标，省略则检查所有页面图层。文字和确定性检查的时间以图层起点为零，无 TEXTS(t) 时文字未检查。每层 cueAlignment 核对可选 CUES 的关键动作，t 为图层局部秒数，segmentTime 和 speechTime 为片段内秒数，delta 为动作减配音的偏差，绝对值超过 0.2 秒时警告。即使结果为 passed，也要逐条核对 text.incidental。自检不阻止预览，结果不属于审阅证据。',
+    description: '交接同一聊天的原位文案后，锁定项目并对当前口播片段的页面图层执行制作者自检，返回文字停留、出框、字幕遮挡和跨实例确定性警告。layerIndex 是编排 layers 的零基下标，省略则检查所有页面图层。文字和确定性检查的时间以图层起点为零，无 TEXTS(t) 时文字未检查。每层 cueAlignment 核对可选 CUES 的关键动作，t 为图层局部秒数，segmentTime 和 speechTime 为片段内秒数，delta 为动作减配音的偏差，绝对值超过 0.2 秒时警告。即使结果为 passed，也要逐条核对 text.incidental。自检不阻止预览，结果不属于审阅证据。',
     inputSchema: checkPageSchema,
   }, async (input, extra) => {
     try { const result = await checkPage(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_page_frames', {
-    description: '从一个页面图层抽取最多 60 张 PNG（透明图层保留透明），返回图层局部时间和项目缓存绝对路径。sampling 传 {times:[…]} 或 {from,to,interval}。时间为图层局部秒数，须在 [0, DUR) 内。区间要求 from 不大于 to 且 interval 大于 0，从 from 采样至不超过 to 的最后一个等间隔时间点。多个页面图层时须用 layerIndex 指定编排 layers 的零基下标。',
+    description: '交接同一聊天的原位文案后，锁定项目并从一个页面图层抽取最多 60 张 PNG（透明图层保留透明），返回图层局部时间和项目缓存绝对路径。sampling 传 {times:[…]} 或 {from,to,interval}。时间为图层局部秒数，须在 [0, DUR) 内。区间要求 from 不大于 to 且 interval 大于 0，从 from 采样至不超过 to 的最后一个等间隔时间点。多个页面图层时须用 layerIndex 指定编排 layers 的零基下标。',
     inputSchema: pageFramesSchema,
   }, async (input, extra) => {
     try { const result = await pageFrames(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
@@ -193,7 +205,7 @@ export function createBusinessMcp(url?: string) {
     description: '请求本句真实合成，返回任务标识不代表成功。先用 clapgrid_visual_context 查询本句素材及片段时长，再提交 materials 归属及 composition 编排；需要有效配音和覆盖片段时长的编排。通过 clapgrid_visual_previews 查询终态，仅 succeeded 且 current 才可审阅。普通素材制作请求默认完成准备、编排和预览；明确先准备素材时不调用本工具。取消使用 clapgrid_cancel_export。',
     inputSchema: z.object({ segmentId: z.uuid() }).strict(),
   }, async (input, extra) => {
-    try { const result = await previewSegment(await connection(extra._meta), input.segmentId); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await previewSegment(await connection(extra._meta), input.segmentId, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_visual_previews', {
@@ -216,19 +228,19 @@ export function createBusinessMcp(url?: string) {
     }
   });
   server.registerTool('clapgrid_submit_speech', {
-    description: '为一个明确片段生成配音，文案发送至 TokenDance seed-tts-2.0。一次操作固定 UUID requestId；重发必须复用，仅明确的新操作使用新标识。返回已受理不代表成功。生成期间项目锁定；不会自动重试。',
+    description: '为一个明确片段生成配音。同一聊天的原位文案交接确认后，向 TokenDance seed-tts-2.0 提交最新文案。一次操作固定 UUID requestId；重发必须复用，仅明确的新操作使用新标识。返回已受理不代表成功。生成期间项目锁定；不会自动重试。',
     inputSchema: submitSpeechSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   }, async (input, extra) => {
-    try { const result = await submitSpeech(await connection(extra._meta), input); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await submitSpeech(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_submit_speech_batch', {
-    description: '按用户明确范围批量配音或重试，文案发送至 TokenDance，可能计费。mode 为 generate 或 retry；scope 支持 ids、selected（仅当前对话面板，关联不明请明确指定片段）、all、query、missing_or_stale、failed_operation（必填上次 operationId）及 failed_project。只有用户明确要求全项目失败项才用 failed_project；“刚才失败的片段”必须用对应 failed_operation，先查询操作标识。失败范围必须 mode=retry，重试采用最新输入。提交时固定稳定身份与输入，空选择不扩大范围；删除、已成功或生成中的目标不重复提交并逐项反馈。一次操作固定 UUID requestId，断线或重发复用原标识和参数，返回已有任务/结果；只有用户明确新生成或重试才换标识。返回 accepted 不是成功，使用 clapgrid_speech_status 的 operations 查询逐项终态与汇总；已有任务 existing、跳过 skipped、拒绝 rejected 均有原因。整批结束才解锁，局部失败继续，不自动重试或补生成。',
+    description: '按用户明确范围批量配音或重试。同一聊天的原位文案交接确认后，向 TokenDance 提交最新输入，可能计费。mode 为 generate 或 retry；scope 支持 ids、selected（仅当前对话面板，关联不明请明确指定片段）、all、query、missing_or_stale、failed_operation（必填上次 operationId）及 failed_project。只有用户明确要求全项目失败项才用 failed_project；“刚才失败的片段”必须用对应 failed_operation，先查询操作标识。失败范围必须 mode=retry，重试采用最新输入。提交时固定稳定身份与输入，空选择不扩大范围；删除、已成功或生成中的目标不重复提交并逐项反馈。一次操作固定 UUID requestId，断线或重发复用原标识和参数，返回已有任务/结果；只有用户明确新生成或重试才换标识。返回 accepted 不是成功，使用 clapgrid_speech_status 的 operations 查询逐项终态与汇总；已有任务 existing、跳过 skipped、拒绝 rejected 均有原因。整批结束才解锁，局部失败继续，不自动重试或补生成。',
     inputSchema: speechBatchSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   }, async (input, extra) => {
-    try { const result = await submitSpeechBatch(await connection(extra._meta), input); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await submitSpeechBatch(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_speech_status', {
@@ -239,10 +251,10 @@ export function createBusinessMcp(url?: string) {
     catch { return { isError: true, content: [{ type: 'text', text: '配音状态查询失败，请检查本地服务' }] }; }
   });
   server.registerTool('clapgrid_set_voice', {
-    description: '保存项目统一音色和语速（speechRate 整数 -50 至 100，0 为原速）。无逐片段覆盖或高级参数；不自动生成配音。编辑占用或任务锁期间拒绝。',
+    description: '保存项目统一音色和语速（speechRate 整数 -50 至 100，0 为原速）。先交接同一聊天的原位文案。其他编辑占用或任务锁期间拒绝。不自动生成配音。',
     inputSchema: voiceSchema, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (input, extra) => {
-    try { const result = await setVoice(await connection(extra._meta), input); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await setVoice(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_export_settings', {
@@ -267,10 +279,10 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_submit_export', {
-    description: '按项目顺序导出完整粗剪，筛选及勾选不改变范围。立即返回已受理及任务标识，不代表成功；同项目运行期间重发返回已有任务。开始后锁定内容、素材与设置，汇总校验失败不跳片段、不自动配音；用 clapgrid_export_status 查询校验、进度、警告与最终成片路径。每次成功生成新文件。',
+    description: '先交接同一聊天的原位文案，再按项目顺序导出完整粗剪，筛选及勾选不改变范围。同项目运行期间重发返回已有任务。已受理后用 clapgrid_export_status 查询校验与终态，向用户汇总配音待更新等问题及对应片段。校验失败不跳片段、不自动配音。每次成功生成新文件。',
     inputSchema: submitExportSchema, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async (_input, extra) => {
-    try { const result = await submitExport(await connection(extra._meta)); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { ...result } }; }
+    try { const result = await submitExport(await connection(extra._meta), extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { ...result } }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: `${(error as Error).message}；请先查询导出任务确认是否已受理` }] }; }
   });
   server.registerTool('clapgrid_export_status', {

@@ -182,23 +182,27 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       }
       return { segments: segments.filter(segment => scope.kind === 'all' || (scope.kind === 'ids' ? scope.ids.includes(segment.id) : segment.text.includes(scope.textContains))), availability: 'available', tables: connected };
     },
-    async processScope(token: string, input: ScopedOperation, owner?: string) {
+    async processScope(token: string, input: ScopedOperation, owner?: string, fixedIds?: string[]) {
       access.editSignal(token);
       const operation = scopedOperationSchema.parse(input);
       // 在第一次让出执行权之前解析并复制目标；后续勾选、筛选及断线不能改变它。
-      const targets = business.querySegments(operation.scope, owner);
-      if (targets.availability === 'ambiguous') throw new Error('当前对话面板关联不明确，请明确指定片段');
-      if (targets.availability === 'unavailable') throw new Error('当前对话无可用选择，请明确指定片段或重新勾选');
+      let matchedIds = fixedIds;
+      if (!matchedIds) {
+        const targets = business.querySegments(operation.scope, owner);
+        if (targets.availability === 'ambiguous') throw new Error('当前对话面板关联不明确，请明确指定片段');
+        if (targets.availability === 'unavailable') throw new Error('当前对话无可用选择，请明确指定片段或重新勾选');
+        matchedIds = targets.segments.map(segment => segment.id);
+      }
       const scope = operation.scope;
       const expectedById = new Map(operation.expected.map(segment => [segment.id, segment]));
       if (expectedById.size !== operation.expected.length) throw new Error('片段快照身份重复，请重新查询后提交');
       // 明确身份及原条件命中的旧目标也进入重读，以逐项反馈变化或删除。
       // 当前新命中的目标必须有查询快照；不能借条件变化静默扩展范围。
-      const ids = scope.kind === 'selected' ? targets.segments.map(segment => segment.id)
+      const ids = scope.kind === 'selected' ? matchedIds
         : scope.kind === 'ids' ? [...new Set(scope.ids)]
         : [...new Set([
           ...operation.expected.filter(segment => scope.kind === 'all' || segment.text.includes(scope.textContains)).map(segment => segment.id),
-          ...targets.segments.map(segment => segment.id),
+          ...matchedIds,
         ])];
       const changes = ids.map(id => {
         const expected = expectedById.get(id);
@@ -347,6 +351,8 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
     getSpeechStatus: speech.getSpeechStatus,
     submitSpeech: speech.submitSpeech,
     submitSpeechBatch: speech.submitSpeechBatch,
+    replaySpeech: speech.replaySpeech,
+    replaySpeechBatch: speech.replaySpeechBatch,
     setVoice: speech.setVoice,
     async getVisualContext(segmentId: string, signal?: AbortSignal) {
       verify();

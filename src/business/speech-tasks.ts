@@ -83,6 +83,20 @@ export function speechTasks(db: DatabaseSync, mediaDirectory: string, runtime: S
     }
     return { ...operation, results, summary };
   };
+  function replaySpeech(request: { requestId: string; segmentId: string }) {
+    if (closed) throw new Error('服务正在退出');
+    access.assertAllowed('speech-replay');
+    const existing = tasks().find(task => task.requestId === request.requestId);
+    if (existing && existing.segmentId !== request.segmentId) throw new Error('请求标识已用于其他片段');
+    return existing && withoutTimestamps(existing);
+  }
+  function replaySpeechBatch(request: SpeechBatchRequest) {
+    if (closed) throw new Error('服务正在退出');
+    access.assertAllowed('speech-replay');
+    const previous = operations().find(operation => operation.request.requestId === request.requestId);
+    if (previous && JSON.stringify(previous.request) !== JSON.stringify(request)) throw new Error('请求标识已用于其他批量操作');
+    return previous && result(previous, true);
+  }
   // 整批共享一个锁，逐项终态落盘后继续；不依赖发起客户端的连接。
   const run = (pending: StoredSpeechTask[], key: string, release: () => void) => {
     running = (async () => {
@@ -136,15 +150,12 @@ export function speechTasks(db: DatabaseSync, mediaDirectory: string, runtime: S
       db.prepare('UPDATE voice_settings SET value = ? WHERE singleton = 1').run(JSON.stringify(settings));
       return settings;
     },
+    replaySpeech,
+    replaySpeechBatch,
     submitSpeech(input: { requestId: string; segmentId: string }): SpeechTask {
-      if (closed) throw new Error('服务正在退出');
-      access.assertAllowed('speech-replay');
       const request = submitSpeechSchema.parse(input);
-      const existing = tasks().find(task => task.requestId === request.requestId);
-      if (existing) {
-        if (existing.segmentId !== request.segmentId) throw new Error('请求标识已用于其他片段');
-        return withoutTimestamps(existing);
-      }
+      const existing = replaySpeech(request);
+      if (existing) return existing;
       access.assertAllowed('speech');
       const key = runtime.key().trim();
       if (!key) throw new Error(`请在本机运行配置 ${runtime.configPath} 中配置 TOKENDANCE_KEY`);
@@ -156,22 +167,18 @@ export function speechTasks(db: DatabaseSync, mediaDirectory: string, runtime: S
       run([task], key, release);
       return { ...task, input: structuredClone(task.input) };
     },
-    submitSpeechBatch(input: SpeechBatchRequest, owner?: string): SpeechBatchResult {
-      if (closed) throw new Error('服务正在退出');
-      access.assertAllowed('speech-replay');
+    submitSpeechBatch(input: SpeechBatchRequest, owner?: string, fixedIds?: string[]): SpeechBatchResult {
       const request = speechBatchSchema.parse(input);
-      const previous = operations().find(operation => operation.request.requestId === request.requestId);
-      if (previous) {
-        if (JSON.stringify(previous.request) !== JSON.stringify(request)) throw new Error('请求标识已用于其他批量操作');
-        return result(previous, true);
-      }
+      const previous = replaySpeechBatch(request);
+      if (previous) return previous;
       const all = tasks(); const segments = snapshot().segments;
       const latest = (id: string) => all.filter(task => task.segmentId === id).at(-1);
       const failed = (task: SpeechTask | undefined) => task?.state === 'failed' || task?.state === 'unknown';
       const scope = request.scope;
       if ((scope.kind === 'failed_operation' || scope.kind === 'failed_project') && request.mode !== 'retry') throw new Error('失败范围必须显式重试');
       let ids: string[];
-      if (scope.kind === 'failed_operation') {
+      if (fixedIds) ids = fixedIds;
+      else if (scope.kind === 'failed_operation') {
         const source = operations().find(operation => operation.id === scope.operationId);
         if (!source) throw new Error('上次配音操作不存在，请查询操作标识');
         ids = source.results.filter(item => failed(all.find(task => task.id === item.taskId))).map(item => item.segmentId);
