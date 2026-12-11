@@ -6,13 +6,17 @@ name = "ClapGrid"
 script = '''
 set -eu
 
-expected_node="$(tr -d '[:space:]' < .node-version)"
-actual_node="$(node -p 'process.versions.node')"
-if [ "${actual_node%.*}" != "${expected_node%.*}" ] ||
-  ! [ "${actual_node##*.}" -ge "${expected_node##*.}" ]; then
-  printf 'Node 版本不符：需要与 %s 主、次版本相同且补丁版本不低于它，当前 %s\n' \
-    "$expected_node" "$actual_node" >&2
-  exit 1
-fi
+node -e '
+  const expected = require("node:fs").readFileSync(".node-version", "utf8").trim()
+  const actual = process.versions.node
+  const [minMajor, minMinor, minPatch] = expected.split(".").map(Number)
+  const [major, minor, patch] = actual.split(".").map(Number)
+  const compatible = major === minMajor &&
+    (minor > minMinor || (minor === minMinor && patch >= minPatch))
+  if (!compatible) {
+    console.error(`Node 版本不符：需要与 ${expected} 主版本相同且版本不低于它，当前 ${actual}`)
+    process.exit(1)
+  }
+'
 
 npm ci --no-audit --no-fund'''
