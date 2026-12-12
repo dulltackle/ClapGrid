@@ -21,7 +21,9 @@ npm exec playwright -- test tests/editing.spec.ts --debug
 npm run check                                  # 类型检查、两套原生测试与生产构建
 ```
 
-Linux x64 的面板测试默认使用 [CI 镜像](../../scripts/ci/test-image/Dockerfile)指定的 Chrome for Testing。首次执行时通过 `curl` 下载、校验 SHA-256 并用 `unzip` 解压到工作树的 `.cache/`，后续复用。下载或校验失败时停止；离线环境可将 `CHROME_BIN` 指向已准备好的同版可执行文件。显式指定的浏览器优先，版本不同时会提示，结果只代表实际版本。其他平台默认使用系统 Chrome。页面渲染的 Headless Shell 和持续交互验收独立于此选择。
+面板测试在本地和 [CI 镜像](../../scripts/ci/test-image/Dockerfile)中都通过 `channel: 'chromium'` 使用 [Playwright 完整 Chromium](https://playwright.dev/docs/browsers#chromium)，忽略 `CHROME_BIN`。[启动检查](../../scripts/ci/test-image/panel-chromium.ts)从锁文件安装的 `playwright-core/browsers.json` 读取 `chromium` 的 `browserVersion`，试启动浏览器并核对完整版本号。缺少浏览器时自动安装，`--list` 不触发下载。
+
+本地缓存版本不符时测试会停止，保留共享缓存。可将 `PLAYWRIGHT_BROWSERS_PATH` 指向新的空目录后重试。离线运行前可用 `npm exec playwright -- install --no-remove --no-shell chromium` 预装，安装和测试须使用同一缓存目录。页面渲染的 Headless Shell 和持续交互验收独立于此选择。
 
 定向样式检查使用 `npm exec vitest -- run tests/style-collisions.test.ts`。改动菜单、列顺序或布局时运行 `npm exec playwright -- test tests/layout.spec.ts tests/row-actions.spec.ts`；涉及面板与聊天之间的焦点或修改权交接时运行 `npm exec playwright -- test tests/workspace-panel.spec.ts tests/segment-draft.spec.ts`。本机全量检查按 `npm run check` 的顺序串行执行两套测试。
 
