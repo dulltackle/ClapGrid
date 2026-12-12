@@ -1,0 +1,21 @@
+ClapGrid Linux 评审版
+
+在解压后的插件目录中打开终端。积分入口使用 Node.js 22.13 或更高版本；如本机缺少组件，可执行 bash scripts/runtime-linux.sh install。
+
+1. 查询本机评审账户余额
+   bash scripts/runtime-linux.sh credits balance
+2. 打开正式购买页，在支付宝选择 6.90 元体验包（10 积分）并完成付款
+   bash scripts/runtime-linux.sh credits buy
+3. 付款后再次查询余额；继续使用同一 Linux 用户和配置目录
+   bash scripts/runtime-linux.sh credits balance
+4. 用积分生成一段配音并保存到当前目录
+   bash scripts/runtime-linux.sh credits speech '欢迎体验口播视频制作。' demo.mp3
+   bash scripts/runtime-linux.sh credits balance
+5. 生成标准配图时，每张成功交付的图片扣 1 积分
+   bash scripts/runtime-linux.sh credits image '口播视频片头，一盏暖光台灯' demo.jpg
+
+配音每 1 积分可用 500 个字符，未用完的字符可继续使用。输出文件请选择新路径。
+连接中断时，用终端显示的原任务编号恢复交付：
+   bash scripts/runtime-linux.sh credits retry <任务编号> <新输出文件路径>
+
+个人账户凭据保存在用户配置目录下的 clapgrid-billing-live 子目录，随账户保留。
