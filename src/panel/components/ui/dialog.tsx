@@ -42,9 +42,9 @@ export function DialogContent({ className, children, ...props }: React.Component
     }
   });
   return <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" onPointerDown={event => event.preventDefault()} />
+    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-ink/35" onPointerDown={event => event.preventDefault()} />
     <DialogPrimitive.Content {...props} ref={element} aria-modal="true"
-      className={cn('fixed top-[50%] left-[50%] z-50 flex flex-col w-[680px] max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-lg border border-solid border-[var(--color-border)] bg-background text-foreground p-6 shadow-lg', className)}
+      className={cn('fixed top-[50%] left-[50%] z-50 flex flex-col w-[680px] max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-solid border-[var(--color-border)] bg-background text-foreground p-6 shadow-xl max-[600px]:p-4', className)}
       onOpenAutoFocus={event => { event.preventDefault(); element.current?.focus({ preventScroll: true }); }}
       onPointerDownOutside={event => event.preventDefault()}>
       {children}

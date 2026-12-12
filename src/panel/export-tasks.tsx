@@ -1,3 +1,4 @@
+import { ListBulletIcon } from '@radix-ui/react-icons';
 import { Button } from '@/components/ui/index.js';
 import { panelServiceUrl } from './service-url.js';
 import { useEffect, useState } from 'react';
@@ -74,11 +75,17 @@ export function TaskDetails({ progress, speechProblems, exportProblems, exportTa
 }) {
   const completed = exportTasks.filter(task => task.state === 'succeeded' && task.output).reverse();
   const completedPreviews = visualPreviews.filter(task => task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).reverse();
-  if (!errors.length && !progress.length && !speechProblems.length && !exportProblems.length && !completed.length && !completedPreviews.length) return <p className="m-0 text-muted-foreground">暂无任务记录</p>;
+  if (!errors.length && !progress.length && !speechProblems.length && !exportProblems.length && !completed.length && !completedPreviews.length) return (
+    <div className="flex flex-col items-center gap-2 rounded-lg bg-muted px-3 py-6 text-muted-foreground">
+      <ListBulletIcon aria-hidden className="size-6" />
+      <p className="text-base font-medium text-foreground">暂无任务记录</p>
+      <p className="text-center text-xs">这里会显示制作进度、待处理的问题和已完成的成片与片段合成。</p>
+    </div>
+  );
   return <>
     {progress.length > 0 && <section aria-label="进行中" className="space-y-2">
       <h3 className="m-0 text-sm font-semibold">进行中</h3>
-      {progress.map(({ label, task }) => <div key={task?.id ?? 'speech'} className="flex items-center justify-between gap-2">
+      {progress.map(({ label, task }) => <div key={task?.id ?? 'speech'} className="flex items-center justify-between gap-2 rounded-md bg-row-selected px-3 py-2 tabular-nums">
         <span role="status" className="text-running">{label}{task?.state === 'cleaning' && ' · 正在清理'}</span>
         {task && task.state !== 'cleaning' && <Button variant="outline" size="xs" disabled={cancelBusy} onClick={() => cancel(task.id)}>{task.preview ? '取消合成' : '取消导出'}</Button>}
       </div>)}
@@ -88,7 +95,7 @@ export function TaskDetails({ progress, speechProblems, exportProblems, exportTa
       {errors.map(message => <p key={message} role="alert" className="m-0 text-destructive">{message}</p>)}
       {speechProblems.map(({ task, segment }) => {
         const reason = retryReason(segment);
-        return <article key={task.id} className="space-y-1 rounded-md border border-solid border-input p-2">
+        return <article key={task.id} className="space-y-1 rounded-md border border-solid border-destructive/20 bg-error-surface p-3 [&_h4]:text-destructive">
           <h4 className="m-0 text-sm font-medium">片段 {segment.order} · {task.state === 'unknown' ? '配音结果未知，可能已计费' : '配音失败'}</h4>
           <p className="m-0">{task.message}</p>
           <Button variant="outline" size="xs" disabled={!!reason} title={reason} onClick={event => retry(segment.id, event.currentTarget)}>重试配音</Button>
@@ -97,7 +104,7 @@ export function TaskDetails({ progress, speechProblems, exportProblems, exportTa
       {exportProblems.slice().reverse().map(task => {
         const order = task.preview && segments.find(segment => segment.id === task.preview?.segmentId)?.order;
         const label = task.preview ? `片段 ${order} 合成` : '导出';
-        return <article key={task.id} className="space-y-1 rounded-md border border-solid border-input p-2">
+        return <article key={task.id} className="space-y-1 rounded-md border border-solid border-destructive/20 bg-error-surface p-3 [&_h4]:text-destructive">
           <h4 className="m-0 text-sm font-medium">{label}{task.state === 'failed' ? '失败' : '已中断'}</h4>
           <p className="m-0">{task.preview ? task.message.replaceAll('导出', '合成') : task.message}</p>
           {task.issues.length > 0 && <ul aria-label={task.preview ? '合成错误' : '导出错误'} className="m-0 list-disc pl-5 text-destructive">
@@ -119,7 +126,7 @@ export function TaskDetails({ progress, speechProblems, exportProblems, exportTa
       <h3 className="m-0 text-sm font-semibold">已完成片段合成</h3>
       {completedPreviews.map(task => {
         const order = segments.find(segment => segment.id === task.preview?.segmentId)?.order ?? task.segmentBoundaries?.[0]?.order;
-        return <article key={task.id} className="space-y-1 rounded-md border border-solid border-input p-2">
+        return <article key={task.id} className="space-y-1 rounded-md border border-solid border-destructive/20 bg-error-surface p-3 [&_h4]:text-destructive">
           <h4 className="m-0 text-sm font-medium">{order === undefined ? '片段' : `片段 ${order}`}合成 · {new Date(task.createdAt).toLocaleString()}</h4>
           <p className="m-0">{task.outputMessage ?? (task.current ? task.message : '预览待更新')}</p>
           {task.warnings.length > 0 && <ul aria-label="合成警告" className="m-0 list-disc pl-5 text-muted-foreground">
