@@ -331,10 +331,12 @@ export function App() {
     inline: (id, intent) => navigationView.current!.begin(id, intent, { waitForGrant: true }), failed,
   }));
   useEffect(() => () => navigation.dispose(), [navigation]);
+  const bindingUnavailable = window.location.pathname.startsWith('/binding/')
+    && (!!serviceConnectionError || !table.current || dataVersion !== connectionVersion);
   const segmentDetail = useSegmentInteraction({ editing, status, accept: setStatus, acceptSpeech: setSpeech, failed, navigation, focus: focusReturns, grid: () => grid.current,
     canEdit: () => !panelRestore && !!status && !serviceConnectionError && !status.taskLocked && !speech?.locked && !exports.exports?.locked
-      && (!window.location.pathname.startsWith('/binding/') || !!table.current),
-    connectionError: serviceConnectionError,
+      && !bindingUnavailable,
+    connectionError: serviceConnectionError, bindingUnavailable,
   });
   navigationView.current = segmentDetail;
   const showDraftRecovery = segmentDetail.deleted || !!segmentDetail.draftError || (segmentDetail.dirty && !draftVisible);
@@ -697,6 +699,29 @@ export function App() {
   const versionIssue = panelCompatibility(buildIdentity, status?.buildIdentity, status?.activePanelIdentity);
   const versionMismatch = versionIssue === '版本不一致，请更新插件并重新打开';
   const rendered = useTableVisibility(gridElement, !segments.length);
+  useEffect(() => {
+    const viewport = gridElement.current?.querySelector<HTMLElement>('.ag-grid-viewport');
+    if (!viewport) return;
+    // 宿主隐藏面板时可能短暂放大视口。只还原浏览器压到表尾的滚动量，用户滚动后不再还原。
+    let top = viewport.scrollTop;
+    let clamped: number | undefined;
+    const remember = () => {
+      if (viewport.scrollTop === clamped) return;
+      top = viewport.scrollTop;
+      clamped = undefined;
+    };
+    const resize = () => {
+      const limit = viewport.scrollHeight - viewport.clientHeight;
+      if (viewport.scrollTop === clamped) viewport.scrollTop = top;
+      clamped = limit < top && viewport.scrollTop === limit ? limit : undefined;
+    };
+    viewport.addEventListener('scroll', remember);
+    window.addEventListener('resize', resize);
+    return () => {
+      viewport.removeEventListener('scroll', remember);
+      window.removeEventListener('resize', resize);
+    };
+  }, [segments.length]);
   const tableState = serviceConnectionError || error || versionMismatch ? 'error' : !status ? 'loading' : selectionState.includes('断开') ? 'disconnected'
     : selectionState !== '勾选已同步' || panelRestore || dataVersion !== connectionVersion ? 'connecting' : rendered;
   const hasDraft = !!(segmentDetail.draft || paste || assetRename || pauseEditor || videoEditor || exportSettingsOpen || editState.busy);
@@ -963,7 +988,7 @@ export function App() {
           else segmentDetail.returnToDraft();
         }}>回到草稿</Button>}
         {segmentDetail.draft && segmentDetail.draftError && !segmentDetail.deleted && <>
-          {segmentDetail.draft.phase !== 'blocked' && <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving} onClick={segmentDetail.saveAndExit}>保存并退出</Button>}
+          {segmentDetail.draft.phase !== 'blocked' && <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving || bindingUnavailable} onClick={segmentDetail.saveAndExit}>保存并退出</Button>}
           <Button variant="ghost" size="sm" onClick={() => { void navigator.clipboard.writeText(segmentDetail.draft!.text).catch(failed); }}>复制草稿</Button>
           <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving} onClick={segmentDetail.discard}>放弃草稿</Button>
         </>}

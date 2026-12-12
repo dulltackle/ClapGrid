@@ -129,6 +129,35 @@ test('窄面板在两行文案之间切换编辑时，正文与下方片段逐�
   expect(sample.differences).toEqual([]);
 });
 
+test('面板短暂变高再恢复时保留表尾草稿位置，主动滚动优先', async ({ page, project }) => {
+  await project.seed(Array.from({ length: 30 }, (_, index) => `片段 ${index + 1}`));
+  const small = { width: 758, height: 548 };
+  const large = { width: 1138, height: 822 };
+  await page.setViewportSize(small);
+  await page.goto(project.url);
+  const viewport = page.locator('.ag-grid-viewport');
+  await expect(page.getByText('片段 1', { exact: true })).toBeVisible();
+  await viewport.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await page.getByText('片段 30', { exact: true }).click();
+  const editor = page.getByLabel('文案全文', { exact: true });
+  await editor.fill('末行未提交');
+  await expect(editor).toBeInViewport();
+  const top = () => viewport.evaluate(element => element.scrollTop);
+  const before = await top();
+  await page.setViewportSize(large);
+  await expect.poll(top).toBeLessThan(before);
+  await page.setViewportSize(small);
+  await expect.poll(top, { timeout: 2000 }).toBe(before);
+  await expect(editor).toBeInViewport();
+  await expect(editor).toHaveValue('末行未提交');
+  await page.setViewportSize(large);
+  await expect.poll(top).toBeLessThan(before);
+  await viewport.evaluate(element => { element.scrollTop = 100; });
+  await expect.poll(top).toBe(100);
+  await page.setViewportSize(small);
+  await expect.poll(top).toBe(100);
+});
+
 test('退出部分可见片段的编辑时不把整行滚入视口', async ({ page, project }) => {
   const ids = await project.seed(Array.from({ length: 12 }, (_, index) => `片段 ${index + 1}`));
   await page.setViewportSize({ width: 780, height: 579 });

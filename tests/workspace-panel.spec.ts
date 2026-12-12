@@ -107,6 +107,10 @@ test('临时断线后原页自动重连，保留草稿但不恢复已清空的�
   await editor.fill('尚未保存');
   await expect.poll(async () => (await queryStatus(url)).modification?.owner).toBe('user');
   const pending = await holdResponse(page, '/api/status');
+  const saves: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/api/segments/edit')) saves.push(request.method());
+  });
   await page.route('**/api/status', route => route.fulfill({ status: 503, json: { error: '临时不可用' } }), { times: 1 });
   try {
     const reconnected = page.waitForResponse(r => r.url().includes('/api/table-session?'));
@@ -117,14 +121,19 @@ test('临时断线后原页自动重连，保留草稿但不恢复已清空的�
     await expect(table).toHaveAttribute('data-clapgrid-table', 'error');
     await expect.poll(() => pending.calls).toBe(1);
     await expect(table).toHaveAttribute('data-clapgrid-table', 'error');
+    await editor.press('Alt+Enter');
   } finally { pending.release(); }
   await expect(table).toHaveAttribute('data-clapgrid-table', 'rows');
+  expect(saves).toEqual([]);
   await expect(page.locator('.ag-row[aria-selected="true"]')).toHaveCount(0);
   const result = await callTool('clapgrid_set_voice', { ...defaultVoice, speechRate: 20 });
   expect(result.isError).toBe(true);
   expect(JSON.stringify(result.content)).toContain('请在原面板完成编辑');
   await expect(editor).toHaveValue('尚未保存');
   expect((await queryStatus(url)).snapshot.segments[0]?.text).toBe('已保存');
+  await editor.press('Alt+Enter');
+  await expect.poll(async () => (await queryStatus(url)).snapshot.segments[0]?.text).toBe('尚未保存');
+  expect(saves).toEqual(['POST']);
 });
 
 test('已绑定表格仅在勾选连通且有可见行时就绪，失效页保留草稿', async ({ page, boundProject }) => {
