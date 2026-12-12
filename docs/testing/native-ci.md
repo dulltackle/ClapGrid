@@ -28,7 +28,9 @@ main 的 GitHub 分支保护要求通过 PR 合并，`check` 与 `process-trace`
 
 ## 测试镜像
 
-[Dockerfile](../../scripts/ci/test-image/Dockerfile) 以固定摘要的 Ubuntu 24.04 Playwright 官方镜像为基础，加入 Node、Chrome for Testing、FFmpeg/ffprobe、Fontconfig、Noto CJK 与 strace。Playwright 基础镜像版本与 `package-lock.json` 中的 `playwright-core` 一致，Node 版本与 `.node-version` 一致。面板继续使用固定版本的 Chrome for Testing，页面渲染继续使用锁文件对应的 Chromium Headless Shell。
+[Dockerfile](../../scripts/ci/test-image/Dockerfile) 以固定摘要的 Ubuntu 24.04 Playwright 官方镜像为基础，加入 Node、FFmpeg/ffprobe、Fontconfig、Noto CJK 与 strace。Playwright 基础镜像版本与 `package-lock.json` 中的 `playwright-core` 一致，Node 版本与 `.node-version` 一致。
+
+同一浏览器修订号可能对应不同补丁。构建时通过 BuildKit 的 `playwright-core` 命名上下文传入锁文件安装的 `node_modules/playwright-core`，面板 Chromium 的完整版本号只取自其中的 `browsers.json`。镜像构建和 Playwright 分片运行前都执行[同一检查](../../scripts/ci/test-image/panel-chromium.ts)。版本不符时仅在容器内重新安装并试启动，仍不符则失败。实际版本见 `environment.log`。页面渲染另行严格核对 Chromium Headless Shell 的完整版本号。
 
 只有构建镜像时访问 Ubuntu 软件源。检查作业按摘要从 GHCR 拉取镜像，使用只读包权限；在当前源码上运行 `npm ci`，并试启动镜像里的渲染浏览器。Vitest 以与托管 runner 工作区 UID 一致的普通用户运行，以保留只读文件等权限断言。只有 `process-trace` 作业授予 `SYS_PTRACE`，它仍执行真实进程追踪与 FFmpeg 正向对照。
 

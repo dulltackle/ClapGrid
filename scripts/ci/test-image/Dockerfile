@@ -3,11 +3,8 @@ FROM mcr.microsoft.com/playwright:v1.64.1-noble@sha256:ee15712262f017b8157421b21
 
 ARG NODE_VERSION=22.23.4
 ARG NODE_SHA256=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
-ARG CHROME_VERSION=131.0.6778.204
-ARG CHROME_SHA256=fba7d5e87cdcf0dc974c9ac8a0a9dbcf5686c935455d5e6beed337c6ada88bc2
 ARG UBUNTU_MIRROR=https://mirrors.edge.kernel.org/ubuntu/
 ENV PATH="/opt/clapgrid-node/bin:${PATH}" \
-    CHROME_BIN=/opt/clapgrid-chrome/chrome-linux64/chrome \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 LABEL org.opencontainers.image.source="https://github.com/dulltackle/ClapGrid" \
@@ -24,14 +21,15 @@ RUN set -eux; \
     echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c -; \
     mkdir -p /opt/clapgrid-node; \
     tar -xJf /tmp/node.tar.xz -C /opt/clapgrid-node --strip-components=1; \
-    curl -fsSL --retry 3 -o /tmp/chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip"; \
-    echo "${CHROME_SHA256}  /tmp/chrome.zip" | sha256sum -c -; \
-    unzip -q /tmp/chrome.zip -d /opt/clapgrid-chrome; \
-    rm /tmp/node.tar.xz /tmp/chrome.zip; \
-    test "$(node -p 'process.versions.node')" = "$NODE_VERSION"; \
-    "$CHROME_BIN" --version | grep -F "$CHROME_VERSION"
+    rm /tmp/node.tar.xz; \
+    test "$(node -p 'process.versions.node')" = "$NODE_VERSION"
 
-# 基础镜像有时更新同一 revision 的补丁版；页面渲染要求锁定的实际浏览器版本。
+# 使用锁文件安装的 playwright-core，构建结束后不将 npm 依赖写入镜像。
+RUN --mount=type=bind,from=playwright-core,target=/tmp/node_modules/playwright-core \
+    --mount=type=bind,source=panel-chromium.ts,target=/tmp/panel-chromium.ts \
+    node --input-type=module -e 'import { preparePanelChromium } from "/tmp/panel-chromium.ts"; await preparePanelChromium({ replaceMismatch: true });'
+
+# 页面渲染使用独立的 Headless Shell。
 ARG HEADLESS_REVISION=1248
 ARG HEADLESS_VERSION=156.0.8078.4
 ARG HEADLESS_SHA256=c3e50596aef52c58f8fda3c6b3411c33d34c88b177b3ed1c2243359fd3b8ba20
