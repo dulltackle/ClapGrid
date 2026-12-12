@@ -92,6 +92,78 @@ function waitForProbe(page: Page) {
     && response.request().postDataJSON()?.result?.kind === 'probe' && response.ok());
 }
 
+test('临时断线后原页自动重连，保留草稿但不恢复已清空的勾选', async ({ page, boundProject, callTool }) => {
+  const { url } = boundProject;
+  await modifyBatch(url, { changes: [{ kind: 'add', text: '已保存' }] });
+  const id = (await queryStatus(url)).snapshot.segments[0]!.id;
+  await page.goto(url);
+  const table = page.locator('main');
+  await expect(table).toHaveAttribute('data-clapgrid-table', 'rows');
+  const synced = page.waitForResponse(r => r.url().endsWith('/api/table-selection'));
+  await page.locator(`[row-id="${id}"] input[type="checkbox"]`).click();
+  const { tableId } = (await synced).request().postDataJSON();
+  await page.locator(`[row-id="${id}"] [col-id="text"]`).press('F2');
+  const editor = page.getByLabel('文案全文', { exact: true });
+  await editor.fill('尚未保存');
+  await expect.poll(async () => (await queryStatus(url)).modification?.owner).toBe('user');
+  const pending = await holdResponse(page, '/api/status');
+  await page.route('**/api/status', route => route.fulfill({ status: 503, json: { error: '临时不可用' } }), { times: 1 });
+  try {
+    const reconnected = page.waitForResponse(r => r.url().includes('/api/table-session?'));
+    const released = await fetch(`${url}/api/table-session/release`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tableId }) });
+    expect(released.ok).toBe(true);
+    await expect(table).not.toHaveAttribute('data-clapgrid-table', 'rows');
+    expect((await reconnected).ok()).toBe(true);
+    await expect(table).toHaveAttribute('data-clapgrid-table', 'error');
+    await expect.poll(() => pending.calls).toBe(1);
+    await expect(table).toHaveAttribute('data-clapgrid-table', 'error');
+  } finally { pending.release(); }
+  await expect(table).toHaveAttribute('data-clapgrid-table', 'rows');
+  await expect(page.locator('.ag-row[aria-selected="true"]')).toHaveCount(0);
+  const result = await callTool('clapgrid_set_voice', { ...defaultVoice, speechRate: 20 });
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result.content)).toContain('请在原面板完成编辑');
+  await expect(editor).toHaveValue('尚未保存');
+  expect((await queryStatus(url)).snapshot.segments[0]?.text).toBe('已保存');
+});
+
+test('已绑定表格仅在勾选连通且有可见行时就绪，失效页保留草稿', async ({ page, boundProject }) => {
+  const { url } = boundProject;
+  await modifyBatch(url, { changes: Array.from({ length: 30 }, (_, i) => ({ kind: 'add' as const, text: `口播 ${i}` })) });
+  const { instanceId, snapshot } = await queryStatus(url);
+  const table = page.locator('main');
+  const held = await holdRequest(page, '/api/table-session?*');
+  try {
+    await page.goto(url);
+    await held.received;
+    await expect(page.getByText('口播 0', { exact: true })).toBeInViewport();
+    await expect(table).toHaveAttribute('data-clapgrid-table', 'connecting');
+  } finally { held.release(); }
+  await expect(table).toHaveAttribute('data-clapgrid-table', 'rows');
+  await expect(table).toHaveAttribute('data-project-id', snapshot.project.id);
+  await expect(table).toHaveAttribute('data-instance-id', instanceId);
+  await expect(table).toHaveAttribute('data-draft', 'false');
+  const viewport = page.locator('.ag-grid-viewport');
+  await viewport.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(page.getByText('口播 29', { exact: true })).toBeInViewport();
+  await expect(page.getByText('口播 0', { exact: true })).not.toBeInViewport();
+  await expect(table).toHaveAttribute('data-clapgrid-table', 'rows');
+  await viewport.evaluate(element => { element.style.display = 'none'; });
+  await expect(table).toHaveAttribute('data-clapgrid-table', 'rendering');
+  await viewport.evaluate(element => { element.style.display = ''; });
+  await expect(table).toHaveAttribute('data-clapgrid-table', 'rows');
+  const editor = await editText(page, snapshot.segments.at(-1)!.id);
+  await editor.fill('保留这份草稿');
+  await expect(table).toHaveAttribute('data-draft', 'true');
+  await boundProject.invalidateBinding();
+  await expect(queryStatus(url)).rejects.toThrow(/关闭重开/);
+  await expect(table).toHaveAttribute('data-clapgrid-table', 'error');
+  await expect(editor).toHaveValue('保留这份草稿');
+  await expect(editor).not.toBeEditable();
+  await expect(table).toHaveAttribute('data-draft', 'true');
+  await expect(page.getByRole('button', { name: '保存并退出' })).toHaveCount(0);
+});
+
 test('同一聊天提交九段配音时交接面板草稿并使用最后输入', async ({ page, context, boundProject, speechControl, callTool }) => {
   const { url } = boundProject;
   const texts = Array.from({ length: 9 }, (_, index) => `第 ${index + 1} 段口播`);

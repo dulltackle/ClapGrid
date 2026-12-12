@@ -2,6 +2,18 @@ import { test, expect, loadedIdentity as loaded } from './helpers/refresh-projec
 import { querySegments } from '../src/shared/client.js';
 import { holdRequest, holdResponse } from './helpers/response-gate.js';
 
+test('兼容的面板更新允许查看表格，运行时不匹配不能报告就绪', async ({ page, project }) => {
+  await project.seed(['已显示']);
+  await page.goto(project.url);
+  const panel = page.locator('main');
+  await expect(panel).toHaveAttribute('data-clapgrid-table', 'rows');
+  await page.route('**/api/status', async route => {
+    const status = await project.status();
+    await route.fulfill({ json: { ...status, buildIdentity: { ...loaded, runtimeFingerprint: 'sha256:' + 'd'.repeat(64) } } });
+  });
+  await expect(page.getByText('版本不一致，请更新插件并重新打开')).toBeVisible();
+  await expect(panel).toHaveAttribute('data-clapgrid-table', 'error');
+});
 
 
 test('受控兼容面板提示保护编辑草稿、保存中、本行菜单、弹窗与连接未确认',async ({page,project})=>{

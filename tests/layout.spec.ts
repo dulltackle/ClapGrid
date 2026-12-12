@@ -394,11 +394,30 @@ test('设置只读查看不占修改权，外部占用动态禁用当前控件�
  await expect(edit).toBeEnabled();await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
 });
 
+test('首次显示表格时只读取一次项目状态和配音状态', async ({ page, project }) => {
+  const requests: string[] = [];
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/status' || path === '/api/speech') requests.push(path);
+  });
+  await page.goto(project.url);
+  await page.clock.runFor(100);
+  await expect(page.locator('main')).toHaveAttribute('data-clapgrid-table', 'empty');
+  expect(requests.sort()).toEqual(['/api/speech', '/api/status']);
+});
+
 test('服务首次读取、失败与成功空项目各有明确界面',async({page,project})=>{
  let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});let fail=false;
  await page.route('**/api/status',async route=>{await held;if(fail)await route.fulfill({status:503,json:{error:'本例状态不可用'}});else await route.continue();});
- await page.goto(project.url);await expect(page.locator('.segment-grid').getByText('正在连接本地服务',{exact:false})).toBeVisible();
- fail=true;release();await expect(page.getByText('暂时无法读取口播片段',{exact:false})).toBeVisible();
+ try {
+  await page.goto(project.url);await expect(page.locator('.segment-grid').getByText('正在连接本地服务',{exact:false})).toBeVisible();
+  await expect(page.locator('main')).toHaveAttribute('data-clapgrid-table','loading');
+ } finally { fail=true;release(); }
+ await expect(page.getByText('暂时无法读取口播片段',{exact:false})).toBeVisible();
+ await expect(page.locator('main')).toHaveAttribute('data-clapgrid-table','error');
  await expect(page.getByRole('button',{name:'新增口播片段',exact:true}).first()).toBeDisabled();
  fail=false;await expect(page.getByText('暂无口播片段',{exact:true})).toBeVisible();
+ await expect(page.locator('main')).toHaveAttribute('data-clapgrid-table','empty');
 });

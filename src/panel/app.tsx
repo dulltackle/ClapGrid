@@ -5,6 +5,7 @@ import { Button, Input, NativeSelect, ContextMenu, ContextMenuTrigger, ContextMe
 import { DotsHorizontalIcon, PlusIcon } from '@radix-ui/react-icons';
 import { buildIdentity } from '../build-identity.js';
 import { panelServiceUrl } from './service-url.js';
+import { useTableVisibility } from './table-visibility.js';
 import { RowMenu } from './row-menu.js';
 import { DeleteConfirm } from './delete-confirm.js';
 import { AudioHistoryPanel } from './audio-panels.js';
@@ -117,7 +118,7 @@ function rowControlTab(event: import('react').KeyboardEvent<HTMLDivElement>) {
   event.preventDefault(); event.stopPropagation(); next.focus();
 }
 
-function EmptyProject({ message }: { message: string }) { return <span>{message}</span>; }
+function EmptyProject({ message }: { message: string }) { return <span data-empty-project={message === '暂无口播片段' || undefined}>{message}</span>; }
 
 export function App() {
   const [reserveScrollbarSpace] = useState(verticalScrollbarTakesSpace);
@@ -194,6 +195,8 @@ export function App() {
   const [deleteTargets, setDeleteTargets] = useState<{ targets: Segment[]; origin: FocusReturn } | null>(null);
   const [selectionState, setSelectionState] = useState('正在连接勾选…');
   const [connectionVersion, setConnectionVersion] = useState(0);
+  const [dataVersion, setDataVersion] = useState(0);
+  const retrySelection = useRef(true);
   const selectionVersion = useRef(0);
   const [operationErrors, setOperationErrors] = useState<Partial<Record<'project' | 'speech' | 'voice' | 'video' | 'audio' | 'preview' | 'settings', string>>>({});
   const reportOperation = (kind: keyof typeof operationErrors, message = '') => setOperationErrors(previous => ({ ...previous, [kind]: message }));
@@ -438,24 +441,42 @@ export function App() {
     });
   };
   useEffect(() => {
+    if (!selectionState.includes('断开') || !retrySelection.current || serviceConnectionError) return;
+    const timer = window.setTimeout(() => {
+      retrySelection.current = false;
+      setConnectionVersion(version => version + 1);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [selectionState, serviceConnectionError]);
+  useEffect(() => {
     let active = true;
     let connection: TableSession | undefined;
     setSelectionState('正在连接勾选…');
     void connectTable(panelServiceUrl(), (message, signal) => navigationView.current!.handoff(message, signal)).then(next => {
       if (!active) { void next.close(); return; }
       connection = next; table.current = next;
+      retrySelection.current = true;
       if (panelRestoreCancelled.current) synchronizeSelection(grid.current?.getSelectedRows().map(segment => segment.id) ?? []);
       else { grid.current?.deselectAll(); setSelectedIds([]); setSelectionState('勾选已同步'); }
       setPanelReadyVersion(version => version + 1);
       void next.closed.then(() => {
         if (!active || table.current !== next) return;
+        setPanelRestore(null);
         table.current = null; grid.current?.deselectAll(); setSelectedIds([]);
         setSelectionState('勾选连接已断开，请重新连接');
       });
-    }).catch(() => { if (active) setSelectionState('勾选连接已断开，请重新连接'); });
-    const leave = () => { if (connection) { table.current = null; void connection.close(); } };
+    }).catch(() => {
+      if (!active) return;
+      setPanelRestore(null);
+      grid.current?.deselectAll(); setSelectedIds([]);
+      setSelectionState('勾选连接已断开，请重新连接');
+    });
+    const leave = () => {
+      active = false;
+      if (connection) { table.current = null; void connection.close(); }
+    };
     window.addEventListener('pagehide', leave);
-    return () => { active = false; window.removeEventListener('pagehide', leave); leave(); };
+    return () => { window.removeEventListener('pagehide', leave); leave(); };
   }, [connectionVersion]);
   useEffect(() => {
     if (panelRestoreCancelled.current || !panelRestore || !status || !table.current || !grid.current || error) return;
@@ -473,25 +494,54 @@ export function App() {
   }, [panelRestore, status, connectionVersion, error, panelReadyVersion, displayOrder.join('\0')]);
   useEffect(() => {
     editing.activate();
+    let hidden = false;
+    const leave = () => { hidden = true; editing.deactivate(); };
+    const resume = () => {
+      if (!hidden) return;
+      hidden = false;
+      editing.activate();
+      setConnectionVersion(version => version + 1);
+    };
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('pageshow', resume);
+    return () => { window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', resume); editing.deactivate(); };
+  }, [editing]);
+  useEffect(() => {
+    if (editState.busy) return;
+    const confirmData = () => { setDataVersion(connectionVersion); setError(''); setServiceConnectionError(undefined); };
+    const reportFailure = (cause: Error) => {
+      setTrayId(null);
+      setServiceConnectionError(cause); setError(`服务连接失败：${cause.message}。请关闭重开 ClapGrid 并核对当前工作空间。`);
+    };
+    if (editState.editing) {
+      if (dataVersion === connectionVersion) return;
+      // 修改权仍在时只核对重连后的身份，不用轮询快照覆盖编辑现场。
+      let active = true;
+      let timer: number | undefined;
+      const verify = () => void queryStatus(panelServiceUrl()).then(next => {
+        if (!active) return;
+        if (next.instanceId !== status?.instanceId || next.snapshot.project.id !== status.snapshot.project.id) {
+          reportFailure(new Error('服务身份已改变，请复制草稿后重新打开。'));
+          return;
+        }
+        confirmData();
+      }, cause => {
+        if (!active) return;
+        reportFailure(cause);
+        timer = window.setTimeout(verify, 1000);
+      });
+      verify();
+      return () => { active = false; clearTimeout(timer); };
+    }
     const refresh = () => editing.refresh(
       () => Promise.all([queryStatus(panelServiceUrl()), querySpeech(panelServiceUrl()), queryVisualPreviews(panelServiceUrl())]),
-      ([next, nextSpeech, previews]) => { setStatus(next); setSpeech(nextSpeech); setVisualPreviews(previews.tasks); setError(''); setServiceConnectionError(undefined); },
-      cause => {
-        setTrayId(null);
-        setServiceConnectionError(cause); setError(`服务连接失败：${cause.message}。请关闭重开 ClapGrid 并核对当前工作空间。`);
-      },
+      ([next, nextSpeech, previews]) => { setStatus(next); setSpeech(nextSpeech); setVisualPreviews(previews.tasks); confirmData(); },
+      reportFailure,
     );
     void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 1000);
-    const leave = () => editing.deactivate();
-    const resume = () => { editing.activate(); void refresh(); };
-    window.addEventListener('pagehide', leave);
-    window.addEventListener('pageshow', resume);
-    return () => { clearInterval(timer); window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', resume); editing.deactivate(); };
-  }, [editing]);
-  useEffect(() => {
-    if (!editState.busy && !editState.editing) void editing.refresh(() => Promise.all([queryStatus(panelServiceUrl()), querySpeech(panelServiceUrl())]), ([next, nextSpeech]) => { setStatus(next); setSpeech(nextSpeech); }, () => {});
-  }, [editState.busy, editState.editing, editing]);
+    return () => clearInterval(timer);
+  }, [editState.busy, editState.editing, editing, connectionVersion]);
   const composing = !!segmentDetail.draft?.composing;
   const disabled = !status || !speech || !!serviceConnectionError || speech.locked || status.taskLocked || editState.busy || composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.editing && !segmentDetail.draft) || (!!status.modification && !(editState.owner === 'segments' && editState.editing && segmentDetail.draft)) || !!panelRestore;
   const segmentEditingBusy = composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.owner === 'segments' && editState.busy);
@@ -645,7 +695,14 @@ export function App() {
   const projectTitle = projectStyle?.summary ? `${projectLabel}\n${projectStyle.summary}` : projectLabel;
   const missingStyle = '未设置项目风格，暂不能导出';
   const versionIssue = panelCompatibility(buildIdentity, status?.buildIdentity, status?.activePanelIdentity);
-  return <main style={{ '--project-status-height': `${footerHeight}px` } as import('react').CSSProperties} className="relative mx-auto flex h-dvh min-w-0 max-w-[1600px] flex-col gap-1 px-4 py-3 pb-2 max-[600px]:p-2 max-[450px]:px-1">
+  const versionMismatch = versionIssue === '版本不一致，请更新插件并重新打开';
+  const rendered = useTableVisibility(gridElement, !segments.length);
+  const tableState = serviceConnectionError || error || versionMismatch ? 'error' : !status ? 'loading' : selectionState.includes('断开') ? 'disconnected'
+    : selectionState !== '勾选已同步' || panelRestore || dataVersion !== connectionVersion ? 'connecting' : rendered;
+  const hasDraft = !!(segmentDetail.draft || paste || assetRename || pauseEditor || videoEditor || exportSettingsOpen || editState.busy);
+  return <main data-clapgrid-table={tableState}
+    data-project-id={status?.snapshot.project.id} data-instance-id={status?.instanceId} data-draft={hasDraft}
+    style={{ '--project-status-height': `${footerHeight}px` } as import('react').CSSProperties} className="relative mx-auto flex h-dvh min-w-0 max-w-[1600px] flex-col gap-1 px-4 py-3 pb-2 max-[600px]:p-2 max-[450px]:px-1">
     <header className="relative mb-1 flex min-h-8 flex-none items-center justify-between gap-x-3 gap-y-1 max-[600px]:flex-wrap">
       <div className="flex min-w-0 flex-1 items-center gap-2 max-[600px]:basis-full">
         <h1 className="m-0 flex min-w-0 max-w-full items-center text-lg leading-tight font-semibold" title={projectTitle}>
@@ -925,7 +982,7 @@ export function App() {
         <Button variant="outline" size="sm" disabled={panelBusy} onClick={() => { void refreshPanel(); }}>刷新面板</Button>
       </p>}
       {panelUpdateError && <p role="alert">{panelUpdateError}</p>}
-      {versionIssue === '版本不一致，请更新插件并重新打开' && <p role="alert" className="text-destructive">{versionIssue}</p>}
+      {versionMismatch && <p role="alert" className="text-destructive">{versionIssue}</p>}
       {(error || segmentDetail.draftError || Object.values(operationErrors).some(Boolean) || exports.connectionError || exports.operationError || exportProblems.length > 0 || selectionState.includes('断开')) && <div className="max-h-[22dvh] overflow-auto bg-error-surface text-destructive" aria-label="操作异常">
         {error && <p role="alert">{error}</p>}
         {segmentDetail.draftError && <p role="alert">{segmentDetail.draftError}</p>}

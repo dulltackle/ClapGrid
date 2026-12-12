@@ -288,7 +288,11 @@ export async function renameMaterial(baseUrl: string, input: import('./contracts
 }
 export async function queryVisualPreviews(baseUrl: string): Promise<import('./contracts.js').ExportTasksStatus> {
   const response = await fetch(`${baseUrl}/api/visual-previews`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
-  if (!response.ok) throw new Error('读取片段合成预览失败'); return response.json();
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(typeof body.error === 'string' ? body.error : '读取片段合成预览失败');
+  }
+  return response.json();
 }
 export async function previewSegment(baseUrl: string, segmentId: string, codex?: AbortSignal): Promise<import('./contracts.js').ExportTask> {
   return postJson(baseUrl, `/api/${codex ? 'codex/' : ''}visual-previews/submit`, { segmentId }, undefined, codex);

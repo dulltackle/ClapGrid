@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux 正式插件组件入口；只有显式 install 才安装，只有 start 才启动后台服务。
+# Linux 正式插件组件入口；只有显式 install 才安装，只有 start 和 open 才启动后台服务。
 set -u
 set -o pipefail
 script_dir=$(cd -- "${BASH_SOURCE[0]%/*}" && pwd) || exit 1
@@ -60,22 +60,26 @@ fonts_ready() {
 system_path=$PATH
 configure_environment() {
   PATH=$system_path
-  if ! ffmpeg_ready ffmpeg && ffmpeg_ready "$runtime_home/media/ffmpeg/ffmpeg"; then
-    PATH="$runtime_home/media/ffmpeg:$PATH"
+  media_available=true
+  if ! ffmpeg_ready ffmpeg; then
+    if ffmpeg_ready "$runtime_home/media/ffmpeg/ffmpeg"; then PATH="$runtime_home/media/ffmpeg:$PATH"
+    else media_available=false; fi
   fi
-  if ! ffprobe -version >/dev/null 2>&1 && "$runtime_home/media/ffprobe/ffprobe" -version >/dev/null 2>&1; then
-    PATH="$runtime_home/media/ffprobe:$PATH"
+  if ! ffprobe -version >/dev/null 2>&1; then
+    if "$runtime_home/media/ffprobe/ffprobe" -version >/dev/null 2>&1; then PATH="$runtime_home/media/ffprobe:$PATH"
+    else media_available=false; fi
   fi
   if [[ -f $runtime_home/fonts.conf ]]; then
     export FONTCONFIG_FILE="$runtime_home/fonts.conf"
   fi
   export PATH
 }
-configure_environment
-headless_ready || true
+case "$action" in
+  open|start|install|check) configure_environment ;;
+esac
 
 media_ready() {
-  fonts_ready && ffprobe -version >/dev/null 2>&1 && ffmpeg_ready ffmpeg
+  [[ $media_available == true ]] && fonts_ready
 }
 
 # 下载和试运行只发生在锁内的临时目录；每个组件通过后独立发布，重试可复用。
@@ -208,7 +212,7 @@ EOF
       configure_environment
     fi
     node_ready && media_ready && headless_ready || install_failed '安装后组件检查未通过'
-    echo '组件安装完成；请另行经宿主执行审批启动，并在独立调用中查询状态。'
+    echo '组件安装完成；请另行经宿主执行审批运行 open，等待右侧口播表格就绪。'
     ;;
   check)
     (( $# == 0 )) || exit 2

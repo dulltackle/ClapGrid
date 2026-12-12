@@ -53,8 +53,30 @@ test('打包入口按宿主工作空间打开，表格与业务 MCP 一致，切
   await assert.rejects(cli('open', first), /选择或创建工作空间/);
   assert.equal(existsSync(join(first, 'clapgrid')), false, '宿主无有效目录时不得建立项目或启动服务');
   setWorkspace(first);
-  const opened = await cli('open', first);
+  const attempts = join(root, 'attempts');
+  const flakyHost = join(root, 'flaky.cjs');
+  writeFileSync(flakyHost, `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(attempts)}, '1');
+if (fs.readFileSync(${JSON.stringify(attempts)}, 'utf8').length <= Number(process.env.DISCONNECT)) process.exit(0);
+require(${JSON.stringify(host)});
+`, { mode: 0o700 });
+  const probe = (disconnect: number) => execCommand(process.execPath,
+    [join(dist, 'runtime.js'), 'open', '--workspace', second, '--thread', threadId],
+    { env: { ...env, CLAPGRID_CODEX_BIN: flakyHost, DISCONNECT: String(disconnect) } });
+  await assert.rejects(probe(1), /工作空间已改变/);
+  assert.equal(readFileSync(attempts, 'utf8'), '11');
+  writeFileSync(attempts, '');
+  await assert.rejects(probe(3), /工作空间查询已断开/);
+  assert.equal(readFileSync(attempts, 'utf8'), '11');
+  assert.equal(existsSync(join(second, 'clapgrid')), false);
+  writeFileSync(attempts, '');
+  const opened = JSON.parse((await execCommand(process.execPath,
+    [join(dist, 'runtime.js'), 'open', '--workspace', first, '--thread', threadId],
+    { env: { ...env, CLAPGRID_CODEX_BIN: flakyHost, DISCONNECT: '0' } })).stdout);
   const origin = new URL(opened.url).origin; running.set(origin, { id: opened.instanceId, boundUrl: opened.url, workspace: first, process: serviceProcess(opened.pid) });
+  assert.ok(readFileSync(attempts, 'utf8').length <= 3, '启动、签发绑定和就绪核对无需再次查询宿主');
+  assert.equal((await queryStatus(opened.url)).instanceId, opened.instanceId);
   assert.notEqual(origin, 'http://127.0.0.1:48762');
   if (ownsDefaultPort) assert.equal(await (await fetch('http://127.0.0.1:48762')).text(), '保留原服务');
   assert.equal(opened.snapshot.project.directory, join(first, 'clapgrid'));
@@ -119,6 +141,12 @@ test('打包入口按宿主工作空间打开，表格与业务 MCP 一致，切
       await connectMcp(alternateClient, new StdioClientTransport({ command: process.execPath, args: [alternate], env: Object.fromEntries(Object.entries(env).filter((e): e is [string,string] => typeof e[1] === 'string')) }));
       const rejected = await alternateClient.callTool({ name: 'clapgrid_prepare_panel', arguments: {}, _meta: { threadId } });
       assert.equal(rejected.isError, true, '版本不一致或未知时不得返回快速打开地址');
+      if (!fingerprint) {
+        setWorkspace(second);
+        const offline = await alternateClient.callTool({ name: 'clapgrid_prepare_panel', arguments: {}, _meta: { threadId } });
+        assert.equal(offline.isError, true, '未知版本不能引导离线启动');
+        setWorkspace(first);
+      }
     } finally { await alternateClient.close(); }
   }
   const saved = await tool('clapgrid_modify', { changes: [{ kind: 'add', text: '工作空间绑定回归' }] });
@@ -167,12 +195,14 @@ test('打包入口按宿主工作空间打开，表格与业务 MCP 一致，切
   await new Promise<void>(resolve => replacement.listen(Number(new URL(origin).port), '127.0.0.1', resolve));
   openConnection(() => ({ close: () => replacement.listening ? new Promise<void>((resolve, reject) => replacement.close(error => error ? reject(error) : resolve())) : undefined }));
   assert.equal((await tool('clapgrid_prepare_panel')).isError, true, '地址被其他服务占用时不得回退启动');
+  await assert.rejects(cli('open', first), /服务身份已改变/);
+  assert.equal(await (await fetch(origin)).text(), '其他服务');
+  await new Promise<void>(resolve => replacement.close(() => resolve()));
   const reopened = await cli('open', first);
   const reopenedOrigin = new URL(reopened.url).origin; running.set(reopenedOrigin, { id: reopened.instanceId, boundUrl: reopened.url, workspace: first, process: serviceProcess(reopened.pid) });
   assert.equal(reopened.snapshot.project.id, opened.snapshot.project.id);
   assert.equal(reopened.snapshot.segments.length, 1);
   assert.notEqual(reopened.instanceId, opened.instanceId);
-  assert.equal(await (await fetch(origin)).text(), '其他服务');
   const stalePath = new URL(opened.url).pathname;
   assert.equal((await fetch(`${reopenedOrigin}${stalePath}/api/status`)).status, 409);
   assert.equal((await tool('clapgrid_status')).isError, undefined);

@@ -3,9 +3,19 @@ import { createInterface } from 'node:readline';
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
-/** 只查询宿主已保存的聊天，不创建、恢复聊天或请求模型。 */
-export function readHostWorkspace(threadId: string): Promise<string> {
-  if (!/^[0-9a-f-]{36}$/i.test(threadId)) return Promise.reject(new Error('缺少有效的宿主聊天身份，请重新打开 ClapGrid。'));
+class HostDisconnected extends Error {}
+
+/** 只重试断开的只读查询，绝不重放外层操作。 */
+export async function readHostWorkspace(threadId: string): Promise<string> {
+  if (!/^[0-9a-f-]{36}$/i.test(threadId)) throw new Error('缺少有效的宿主聊天身份，请重新打开 ClapGrid。');
+  try { return await queryHost(threadId); }
+  catch (error) {
+    if (!(error instanceof HostDisconnected)) throw error;
+    return queryHost(threadId);
+  }
+}
+
+function queryHost(threadId: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.env.CLAPGRID_CODEX_BIN ?? 'codex', ['app-server', '--stdio'], { stdio: ['pipe', 'pipe', 'ignore'] });
     let settled = false;
@@ -18,8 +28,9 @@ export function readHostWorkspace(threadId: string): Promise<string> {
     const lines = createInterface({ input: child.stdout });
     const send = (value: unknown) => child.stdin.write(`${JSON.stringify(value)}\n`);
     child.on('error', () => finish(new Error('无法启动宿主工作空间查询，请检查 Codex 本地运行环境。')));
-    child.on('exit', () => { if (!settled) finish(new Error('宿主工作空间查询已断开。')); });
-    child.stdin.on('error', () => finish(new Error('宿主工作空间查询已断开。')));
+    const disconnected = () => finish(new HostDisconnected('宿主工作空间查询已断开。'));
+    child.on('close', disconnected);
+    child.stdin.on('error', disconnected);
     lines.on('line', line => {
       try {
         const message = JSON.parse(line);

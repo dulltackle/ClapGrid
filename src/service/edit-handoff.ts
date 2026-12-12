@@ -72,7 +72,7 @@ export function editHandoff(
       const candidates = connected.filter(([, panel]) => !!panel.sendHandoff);
       if (session && !candidates.some(([id]) => id === session.inline?.tableId)) {
         if (!session.inline) throw new Error('用户正在编辑，当前面板或编辑操作不支持文案交接。请在面板完成编辑后重试。');
-        throw new Error('文案编辑所属面板已断开。' + stopped);
+        throw new Error('文案编辑所属面板已断开。' + stopped + '请在原面板完成编辑后重试。');
       }
       if (!candidates.length) return work();
 
