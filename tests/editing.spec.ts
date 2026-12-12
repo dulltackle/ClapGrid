@@ -1,4 +1,5 @@
 import { test, expect } from './helpers/project.js';
+import { panelTheme } from './helpers/theme-contract.js';
 
 for (const [width, height] of [[1280, 800], [780, 579]] as const) test(`行内编辑框占满文案列且行高随草稿变化 ${width}×${height}`, async ({ page, project }) => {
   const text = '欢迎来到 ClapGrid！今天用一分钟，体验从文案到口播视频的制作流程。\n接下来，我们来看怎样为口播片段准备文案和画面素材。';
@@ -14,7 +15,7 @@ for (const [width, height] of [[1280, 800], [780, 579]] as const) test(`行内�
   const input = page.getByLabel('文案全文', { exact: true });
   await expect(input).toBeFocused();
   const editor = row.locator('[data-inline-editor]');
-  await expect(editor).toHaveCSS('border-top-color', 'rgb(39, 39, 42)');
+  await expect(editor).toHaveCSS('border-top-color', panelTheme.color.focus);
   const box = (await editor.boundingBox())!;
   expect(box.x).toBe(column.x);
   expect(box.width).toBe(column.width);

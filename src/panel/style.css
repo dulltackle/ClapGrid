@@ -12,20 +12,20 @@
   --text-base--line-height: 1.6;
   --text-lg: 17px;
   --color-surface: #ffffff;
-  --color-surface-subtle: #fafafa;
-  --color-ink: #18181b;
-  --color-ink-secondary: #6b6b74;
+  --color-surface-subtle: #f5f7fb;
+  --color-ink: #182136;
+  --color-ink-secondary: #56637a;
   --color-accent: #339cff;
-  --color-focus: #27272a;
-  --color-border: #e7e7ea;
-  --color-hover: #f4f4f5;
+  --color-focus: #3543a6;
+  --color-border: #dce2ec;
+  --color-hover: #edf1f8;
   --color-ok: #3f6f4e;
   --color-warning: #a15c07;
   --color-warning-surface: #fdf6e7;
   --color-running: #4f5bd5;
   --color-error: #b42318;
   --color-error-surface: #fdf1f0;
-  --color-row-selected: #f4f4f6;
+  --color-row-selected: #e8eeff;
   --color-grid-header: var(--color-surface-subtle);
 }
 
@@ -58,8 +58,8 @@
   --space-3: 12px;
   --space-4: 16px;
   --space-6: 24px;
-  --radius-control: 6px;
-  --radius-panel: 8px;
+  --radius-control: 7px;
+  --radius-panel: 10px;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   line-height: 1.5;

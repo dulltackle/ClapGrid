@@ -80,7 +80,7 @@ for (const viewport of [{ width: 1600, height: 1000 }, { width: 360, height: 320
   expect((await project.status()).modification).toBeNull();
 });
 
-test('最新失败由主按钮打开，保留音频与完整历史保持新到旧顺序', async ({ page, project, speechControl }) => {
+test('最新失败由主按钮打开，保留音频与完整历史保持新到旧顺序', async ({ page, project, speechControl }, testInfo) => {
   const [id] = await project.seed(['旧文案']);
   await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).audio.length).toBe(1);
@@ -104,8 +104,16 @@ test('最新失败由主按钮打开，保留音频与完整历史保持新到�
   expect(bounds.content).toBeLessThanOrEqual(bounds.available);
   await expect(history.locator('li').last()).toContainText('旧文案');
   await expect(history).toContainText('配音待更新'); await expect(history).toContainText('鉴权失败');
+  await page.screenshot({ path: testInfo.outputPath('history-error.png') });
+  const retry = history.getByRole('button', { name: '重试配音' });
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await history.locator('audio').last().scrollIntoViewIfNeeded();
+  await expect(history.locator('audio').last()).toBeInViewport({ ratio: 1 });
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await expect(history.getByRole('button', { name: '关闭' })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath('history-audio.png') });
   speechControl.mode = 'success';
-  await history.getByRole('button', { name: '重试配音' }).click();
+  await retry.click();
   await expect.poll(() => speechControl.requests.at(-1)?.text).toBe(fullText);
   await expect(history.getByRole('button', { name: '重试配音' })).toHaveCount(0);
   await page.keyboard.press('Escape');
