@@ -11,6 +11,18 @@ try {
     state: execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'], { timeout: 5000, killSignal: 'SIGKILL', encoding: 'utf8' }).trim() ? 'dirty' : 'clean' };
 } catch { /* 无 Git 来源的构建保留未知，不以版本替代。 */ }
 const { version } = JSON.parse(await readFile('package.json', 'utf8'));
+const [mode, address, ...extra] = process.argv.slice(2);
+let reviewOrigin;
+if (mode !== undefined) {
+  if (mode !== '--review' || !address || extra.length || process.platform !== 'linux') {
+    throw new Error('Linux 评审包用法：node scripts/build-plugin.mjs --review <收费服务 HTTPS 源地址>');
+  }
+  const url = new URL(address);
+  if (url.protocol !== 'https:' || url.username || url.password || url.href !== url.origin + '/') {
+    throw new Error('收费服务地址必须为 HTTPS 源地址，不含凭据、路径、查询参数或片段');
+  }
+  reviewOrigin = url.origin;
+}
 const destination = resolve('dist/plugin/clapgrid');
 await rm(destination, { recursive: true, force: true });
 await mkdir(destination, { recursive: true });
@@ -31,6 +43,14 @@ await build({
   banner: { js: "import { createRequire as clapgridCreateRequire } from 'node:module'; const require = clapgridCreateRequire(import.meta.url);" },
 });
 await cp('node_modules/playwright-core', `${destination}/node_modules/playwright-core`, { recursive: true, dereference: true });
+if (reviewOrigin) {
+  await build({
+    entryPoints: ['src/billing/client.ts'], outfile: `${destination}/dist/billing/client.js`,
+    bundle: true, platform: 'node', format: 'esm', target: 'node22',
+    define: { CLAPGRID_REVIEW_ORIGIN: JSON.stringify(reviewOrigin) },
+  });
+  await cp('scripts/linux-review.txt', `${destination}/评审使用说明.txt`);
+}
 const manifestPath = `${destination}/.codex-plugin/plugin.json`;
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
 manifest.version = version;

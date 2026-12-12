@@ -7,6 +7,10 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "billing:sandbox": "tsx src/billing/main.ts",
+    "billing:live": "tsx src/billing/main.ts --live",
+    "credits:live": "tsx src/billing/client.ts --live",
+    "credits": "tsx src/billing/client.ts",
     "dev": "tsx src/service/main.ts --dev",
     "build": "tsc -p tsconfig.build.json && vite build",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.production.json",

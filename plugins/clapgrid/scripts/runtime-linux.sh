@@ -226,6 +226,11 @@ EOF
     node_ready || missing
     exec "$node_bin" "$plugin_dir/dist/runtime.js" "$action" "$@"
     ;;
+  credits)
+    [[ -f "$plugin_dir/dist/billing/client.js" ]] || { echo '积分入口只随 Linux 评审包提供。' >&2; exit 2; }
+    node_ready || missing
+    exec "$node_bin" "$plugin_dir/dist/billing/client.js" "$@"
+    ;;
   mcp)
     node_ready || missing
     exec "$node_bin" "$plugin_dir/dist/mcp/main.js" "$@"
