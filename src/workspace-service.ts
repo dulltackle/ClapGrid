@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync, readFileSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { localServiceUrl } from './shared/client.js';
+import { localServiceUrl, queryStatus } from './shared/client.js';
 
 export function workspaceProject(directory: string) {
   if (!directory || !isAbsolute(directory)) throw new Error('请先选择或创建本地工作空间。');
@@ -41,13 +41,28 @@ export async function discoverWorkspace(directory: string) {
 }
 
 export async function bindWorkspace(directory: string, threadId: string) {
-  const service = await discoverWorkspace(directory);
+  return bindService(await discoverWorkspace(directory), threadId);
+}
+
+type WorkspaceService = Awaited<ReturnType<typeof discoverWorkspace>>;
+
+export async function boundStatus(service: WorkspaceService, threadId: string) {
+  const url = await bindService(service, threadId);
+  const status = await queryStatus(url);
+  const project = status.snapshot.project;
+  if (status.instanceId !== service.instanceId || project.id !== service.projectId || project.directory !== service.projectDirectory) {
+    throw new Error('就绪核对失败：项目或服务实例与当前工作空间的发现记录不符。');
+  }
+  return { url, status };
+}
+
+async function bindService(service: WorkspaceService, threadId: string) {
   const response = await fetch(`${service.url}/api/binding`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ threadId, workspace: service.workspace, projectId: service.projectId, instanceId: service.instanceId }),
     signal: AbortSignal.timeout(12000), redirect: 'error',
   });
   const body = await response.json();
-  if (!response.ok || typeof body.binding !== 'string') throw new Error(body.error ?? '无法核对工作空间绑定。');
+  if (!response.ok || typeof body.binding !== 'string' || !body.binding.startsWith(`${threadId}.`)) throw new Error(body.error ?? '无法核对当前聊天的工作空间绑定。');
   return `${service.url}/binding/${encodeURIComponent(body.binding)}`;
 }
