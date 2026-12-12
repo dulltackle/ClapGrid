@@ -1,8 +1,10 @@
 import { defineConfig } from '@playwright/test';
+import { executablePath } from './tests/helpers/panel-chrome.js';
 import { sharedConfig } from './tests/helpers/playwright-config.js';
 
 export default defineConfig({
   ...sharedConfig,
+  globalSetup: ['./tests/helpers/panel-chrome.ts', sharedConfig.globalSetup],
   testDir: './tests',
   testMatch: '**/*.spec.ts',
   workers: 3,
@@ -10,8 +12,8 @@ export default defineConfig({
   expect: { timeout: 10000 },
   use: {
     browserName: 'chromium',
-    channel: process.env.CHROME_BIN ? undefined : 'chrome',
-    launchOptions: { executablePath: process.env.CHROME_BIN, args: ['--no-sandbox', '--disable-dev-shm-usage'] },
+    channel: executablePath ? undefined : 'chrome',
+    launchOptions: { executablePath, args: ['--no-sandbox', '--disable-dev-shm-usage'] },
     viewport: { width: 1600, height: 1000 },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',

@@ -21,7 +21,9 @@ npm exec playwright -- test tests/editing.spec.ts --debug
 npm run check                                  # 类型检查、两套原生测试与生产构建
 ```
 
-定向样式检查使用 `npm exec vitest -- run tests/style-collisions.test.ts`，并按实际改动选择 Playwright 场景。
+Linux x64 的面板测试默认使用 [CI 镜像](../../scripts/ci/test-image/Dockerfile)指定的 Chrome for Testing。首次执行时通过 `curl` 下载、校验 SHA-256 并用 `unzip` 解压到工作树的 `.cache/`，后续复用。下载或校验失败时停止；离线环境可将 `CHROME_BIN` 指向已准备好的同版可执行文件。显式指定的浏览器优先，版本不同时会提示，结果只代表实际版本。其他平台默认使用系统 Chrome。页面渲染的 Headless Shell 和持续交互验收独立于此选择。
+
+定向样式检查使用 `npm exec vitest -- run tests/style-collisions.test.ts`。改动菜单、列顺序或布局时运行 `npm exec playwright -- test tests/layout.spec.ts tests/row-actions.spec.ts`；涉及面板与聊天之间的焦点或修改权交接时运行 `npm exec playwright -- test tests/workspace-panel.spec.ts tests/segment-draft.spec.ts`。本机全量检查按 `npm run check` 的顺序串行执行两套测试。
 
 口播片段表格的编辑、勾选或拖动交互变更（如 `src/panel/segment-*`、`text-editor.tsx` 及 `app.tsx` 中的编辑状态）时，定向运行 `npm exec playwright -- test tests/editing-stability.spec.ts tests/editing.spec.ts tests/editing-selection.spec.ts tests/drag.spec.ts`。这些用例覆盖编辑切换时的逐帧布局、连点与相邻双击的保存顺序、修改权与勾选保持，以及状态刷新后的键盘焦点。本地允许未提交内容，中断后可重跑，结论限于实际执行范围；取消和未执行不能算通过。
 

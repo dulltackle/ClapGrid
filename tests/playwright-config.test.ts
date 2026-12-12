@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
@@ -15,8 +15,10 @@ function temporaryDirectory() {
   return directory;
 }
 
-function loadConfig(runDirectory?: string, workerIndex?: string, acceptance = false) {
+function loadConfig(runDirectory?: string, workerIndex?: string, acceptance = false, chromeBin?: string) {
   const env = { ...process.env };
+  if (chromeBin) env.CHROME_BIN = chromeBin;
+  else delete env.CHROME_BIN;
   delete env.CLAPGRID_PLAYWRIGHT_RUN_DIR;
   delete env.TEST_WORKER_INDEX;
   if (runDirectory !== undefined) env.CLAPGRID_PLAYWRIGHT_RUN_DIR = runDirectory;
@@ -25,12 +27,29 @@ function loadConfig(runDirectory?: string, workerIndex?: string, acceptance = fa
     import config from './${acceptance ? 'playwright.acceptance.config.ts' : 'playwright.config.ts'}';
     console.log(JSON.stringify({
       outputDir: config.outputDir, reporter: config.reporter,
+      globalSetup: config.globalSetup, executablePath: config.use?.launchOptions?.executablePath, channel: config.use?.channel,
       testDir: config.testDir, testMatch: config.testMatch, timeout: config.timeout,
       grep: String(config.grep), workers: config.workers, retries: config.retries, forbidOnly: config.forbidOnly,
       runDirectory: process.env.CLAPGRID_PLAYWRIGHT_RUN_DIR, pid: process.pid,
     }));
   `], { cwd: resolve('.'), env, encoding: 'utf8' });
 }
+
+test.runIf(process.platform === 'linux' && process.arch === 'x64')('面板默认使用 CI 镜像锁定的 Chrome', () => {
+  const version = readFileSync('scripts/ci/test-image/Dockerfile', 'utf8').match(/^ARG CHROME_VERSION=(.+)$/m)![1];
+  const result = loadConfig();
+  expect(result.status, result.stderr).toBe(0);
+  const config = JSON.parse(result.stdout);
+  expect(config.globalSetup).toContain('./tests/helpers/panel-chrome.ts');
+  expect(config.executablePath).toContain(`/chrome-${version}/chrome-linux64/chrome`);
+  expect(config.channel).toBeUndefined();
+});
+
+test('显式 CHROME_BIN 优先于本地缓存', () => {
+  const result = loadConfig(undefined, undefined, false, '/custom/chrome');
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).executablePath).toBe('/custom/chrome');
+});
 
 test('显式运行目录承载全部 Playwright 原生产物', () => {
   const directory = join(temporaryDirectory(), 'explicit');
