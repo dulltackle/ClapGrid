@@ -3,6 +3,7 @@ import { importMaterial, previewSegment, querySpeech, queryVisualContext, queryV
 import type { ExportTask } from '../src/shared/contracts.js';
 import { execCommand } from './helpers/command.js';
 import { join } from 'node:path';
+import { panelTheme } from './helpers/theme-contract.js';
 
 test('画面素材入口横排最多三张缩略图并显示总数', async ({ page, project }) => {
   await project.seed(['多份素材', '暂无素材']);
@@ -31,8 +32,12 @@ test('画面素材入口横排最多三张缩略图并显示总数', async ({ pa
     await expect(empty).toHaveText('素材');
     await expect(empty.locator('svg')).toBeVisible();
   }
+  await page.route(`**/api/media/${assetIds[3]}/thumbnail`, route => route.fulfill({ status: 404 }));
   await entry.click();
-  await expect(page.getByRole('dialog', { name: '片段 1 素材面板' }).getByRole('button', { name: /^查看原件/ })).toHaveCount(4);
+  const originals = page.getByRole('dialog', { name: '片段 1 素材面板' }).getByRole('button', { name: /^查看原件/ });
+  await expect(originals).toHaveCount(4);
+  await expect(originals.first().getByText('暂无缩略图')).toBeHidden();
+  await expect(originals.last().getByText('暂无缩略图')).toBeVisible();
 });
 
 for (const viewport of [{ width: 780, height: 579 }, { width: 420, height: 360 }]) test(`片段素材托盘只编辑本句归属并查看图片原件 ${viewport.width}`, async ({ page, project, mediaFiles }) => {
@@ -176,6 +181,9 @@ test('行末图标区分预览状态，取消任务保留底层状态', async ({
   const problems = page.getByRole('region', { name: '待处理问题', exact: true });
   await expect(problems.getByRole('heading', { name: '片段 3 合成失败', exact: true })).toBeVisible();
   await expect(problems.getByText('片段 3：无法读取画面图层', { exact: true })).toBeVisible();
+  const history = page.getByRole('region', { name: '已完成片段合成' });
+  await expect(history.getByRole('heading', { name: /^片段 1 合成/ })).toHaveCSS('color', panelTheme.color.ok);
+  await expect(history.getByRole('heading', { name: /^片段 5 合成/ })).toHaveCSS('color', panelTheme.color.warning);
 });
 
 test('派生素材显示来源标记，并可逐级查看未关联本句的输入素材', async ({ page, project }) => {

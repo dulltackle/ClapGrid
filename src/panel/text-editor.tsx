@@ -59,7 +59,7 @@ export function TextEditor({ value, change, commit, discard, readOnly, activate,
   };
   const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
   return <>
-    <textarea className="m-0 block min-h-[1lh] w-full resize-none overflow-x-hidden overflow-y-auto whitespace-pre-wrap wrap-anywhere border-0 bg-transparent p-0 font-[inherit] text-base text-foreground outline-none [field-sizing:content]" ref={input} rows={1} aria-label="文案全文" aria-describedby={helpId} value={text}
+    <textarea className="m-0 block min-h-[1lh] w-full resize-none overflow-x-hidden overflow-y-auto whitespace-pre-wrap wrap-anywhere border-0 bg-transparent p-0 font-[inherit] text-base text-foreground outline-none [field-sizing:content]" ref={input} rows={1} placeholder="填写文案" aria-label="文案全文" aria-describedby={helpId} value={text}
       readOnly={readOnly} onChange={event => { setText(event.target.value); change(event.target.value); }} onKeyDownCapture={keys}
       onCompositionStart={event => { composing.current = true; composition(true, event.currentTarget.value); }}
       onCompositionEnd={event => {

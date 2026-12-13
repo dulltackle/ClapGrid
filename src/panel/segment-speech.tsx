@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { TriangleRightIcon, PauseIcon, ReloadIcon, SpeakerModerateIcon, ChevronDownIcon, ExclamationTriangleIcon } from '@radix-ui/react-icons';
+import { TriangleRightIcon, PauseIcon, ReloadIcon, SpeakerModerateIcon, ChevronDownIcon, ExclamationTriangleIcon, TimerIcon, CounterClockwiseClockIcon } from '@radix-ui/react-icons';
 import { Button, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/index.js';
 import type { Segment, SpeechStatus } from '../shared/contracts.js';
 import type { SegmentActions } from './segment-actions.js';
@@ -48,9 +48,9 @@ function Seek({ player, recording }: { player: Playback['player']; recording: Re
     return () => { audio.removeEventListener('timeupdate', update); audio.removeEventListener('loadedmetadata', update); };
   }, [player, recording]);
   const elapsed = Math.min(time, duration);
-  return <span className="flex w-[110px] min-w-8 max-[400px]:w-8 items-center gap-1.5 max-[721px]:h-8 max-[721px]:flex-col max-[721px]:justify-center max-[721px]:gap-0">
+  return <span className="flex w-[110px] min-w-8 max-[481px]:w-8 items-center gap-1.5 max-[900px]:h-8 max-[900px]:flex-col max-[900px]:justify-center max-[900px]:gap-0">
     <input aria-label="配音进度" aria-valuetext={`已播放 ${elapsed.toFixed(1)} 秒，共 ${duration.toFixed(1)} 秒`} type="range" min={0} max={duration || 1} step={0.1} value={elapsed}
-      className={`h-8 min-w-8 flex-1 cursor-pointer max-[721px]:h-4 max-[721px]:w-full max-[721px]:flex-none ${seekAppearance}`}
+      className={`h-8 min-w-8 flex-1 cursor-pointer max-[900px]:h-4 max-[900px]:w-full max-[900px]:flex-none ${seekAppearance}`}
       style={{ '--seek-progress': `${duration ? elapsed / duration * 100 : 0}%` } as CSSProperties}
       onChange={event => {
         const next = Number(event.target.value);
@@ -84,17 +84,19 @@ export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playin
   const showStatus = !audio?.valid || pending || problem;
   const initial = !problem && !pending && !audio;
   const label = pending ? '生成中…' : primaryLabel;
-  return <section data-segment-speech data-playing={isPlaying || undefined} aria-label={`片段 ${data.order} 配音`} className="w-full pt-2"
+  const extraLine = recording && showStatus && (!!active || pending);
+  const hideStatusIcon = active ? '' : recording ? 'min-[400px]:max-[900px]:hidden' : 'min-[400px]:max-[481px]:hidden';
+  return <section data-segment-speech data-extra-line={extraLine || undefined} data-playing={isPlaying || undefined} aria-label={`片段 ${data.order} 配音`} className="w-full pt-2"
     onKeyDown={event => {
       if (!active || event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented || !event.target || !event.currentTarget.contains(event.target as Node)) return;
       event.preventDefault(); event.stopPropagation();
       (pending || problem ? menu.current : listenButton.current)?.focus({ preventScroll: true });
       stop();
     }}>
-    <div className="flex items-center gap-0.5 max-[721px]:gap-0 max-[400px]:flex-wrap">
+    <div className={`flex items-center max-[481px]:flex-wrap ${initial ? '' : 'min-[721px]:gap-0.5'}`}>
     {recording && <>
       <Button ref={listenButton} data-row-entry="speech-listen" variant={showDuration || active ? 'outline' : 'ghost'} size="icon-sm"
-        className={showDuration ? 'w-auto gap-1 px-2 tabular-nums text-ok hover:text-ok max-[400px]:w-8 max-[400px]:px-0' : undefined}
+        className={showDuration ? 'w-auto gap-1 border-ok/20 bg-ok-surface px-2 tabular-nums text-ok hover:bg-ok/15 hover:text-ok max-[481px]:px-1 max-[400px]:w-8 max-[400px]:px-0' : undefined}
         aria-label={active ? isPlaying ? '暂停试听' : '继续试听' : valid ? '试听' : '试听旧配音'}
         title={valid ? '有效配音' : '试听旧配音'} onClick={() => listen(recording)}>
         {isPlaying ? <PauseIcon aria-hidden /> : <TriangleRightIcon aria-hidden />}
@@ -103,7 +105,9 @@ export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playin
       {active && <Seek key={active.taskId} player={player} recording={active} />}
     </>}
     {showStatus && <Button data-row-entry="speech" variant="outline" size="sm"
-      className={`gap-1.5 px-2 shadow-none [&_span]:pointer-events-none max-[721px]:gap-0.5 max-[721px]:has-[>svg]:px-1 max-[400px]:w-8 disabled:pointer-events-auto ${active ? 'size-8 p-0 has-[>svg]:px-0' : ''} ${problem ? 'border-destructive/25 bg-error-surface text-destructive hover:bg-error-surface hover:text-destructive'
+      className={`gap-1.5 px-2 shadow-none [&_span]:pointer-events-none max-[721px]:gap-0.5 max-[721px]:has-[>svg]:px-1 max-[400px]:w-8 max-[481px]:text-xs disabled:pointer-events-auto
+        ${active ? 'size-8 p-0 has-[>svg]:px-0' : ''} ${recording && !active ? 'min-[400px]:max-[481px]:has-[>svg]:px-0' : ''} ${initial ? 'min-[320px]:rounded-r-none max-[320px]:rounded-b-none' : ''}
+        ${problem ? 'border-destructive/25 bg-error-surface text-destructive hover:bg-error-surface hover:text-destructive'
         : pending ? 'text-running disabled:opacity-100'
         : audio ? 'border-warning/25 bg-warning-surface text-warning hover:bg-warning-surface hover:text-warning' : ''} ${segmentEditingBusy && generateAction.reason !== '请先填写文案' ? 'disabled:opacity-100' : ''}`}
       aria-label={problem ? `${label}，查看错误说明` : label}
@@ -111,18 +115,18 @@ export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playin
       title={problem ? '查看错误说明' : generateAction.reason || (audio ? '文案或声音设置已变化，点击重新生成' : label)}
       disabled={pending || (!problem && !generateAction.enabled)}
       onClick={event => problem ? history(data.id, event.currentTarget) : generate(data.id, event.currentTarget)}>
-      {problem ? <ExclamationTriangleIcon aria-hidden /> : initial
-        ? <SpeakerModerateIcon aria-hidden className="max-[400px]:hidden" />
-        : <ReloadIcon aria-hidden className={`${pending ? 'animate-spin motion-reduce:animate-none' : ''} ${recording && !active ? 'min-[400px]:max-[721px]:hidden' : ''}`} />}
+      {problem ? <ExclamationTriangleIcon aria-hidden className={hideStatusIcon} /> : initial
+        ? <SpeakerModerateIcon aria-hidden className="text-muted-foreground max-[481px]:hidden" />
+        : <ReloadIcon aria-hidden className={`${pending ? 'motion-safe:animate-spin' : ''} ${hideStatusIcon}`} />}
       {initial ? <span className="max-[400px]:text-xs">生成<span className="max-[400px]:sr-only">配音</span></span>
         : <span className={active ? 'sr-only' : 'max-[400px]:sr-only'}>{label}</span>}
     </Button>}
     <DropdownMenu modal={false} onOpenChange={open => { if (open) handoff.current = false; }}>
-      <DropdownMenuTrigger asChild><Button ref={menu} variant="ghost" size="icon-sm" className="text-muted-foreground aria-expanded:bg-row-selected aria-expanded:text-primary" title="配音更多操作" data-speech-more data-row-entry="speech-menu" aria-label={`片段 ${data.order} 配音更多操作`}><ChevronDownIcon aria-hidden /></Button></DropdownMenuTrigger>
+      <DropdownMenuTrigger asChild><Button ref={menu} variant="ghost" size="icon-sm" className={`text-muted-foreground aria-expanded:bg-row-selected aria-expanded:text-primary ${initial ? 'border border-input bg-background min-[320px]:rounded-l-none min-[320px]:border-l-0 max-[320px]:rounded-t-none max-[320px]:border-t-0' : ''}`} title="配音更多操作" data-speech-more data-row-entry="speech-menu" aria-label={`片段 ${data.order} 配音更多操作`}><ChevronDownIcon aria-hidden /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" aria-label={`片段 ${data.order} 配音操作`} onCloseAutoFocus={event => { if (handoff.current) event.preventDefault(); }} onClick={event => event.stopPropagation()}>
-        <DropdownMenuItem data-speech-generate aria-label="重新生成" aria-description={generateAction.reason || undefined} disabled={!generateAction.enabled} title={generateAction.reason} onSelect={() => { if (menu.current) { handoff.current = latest?.state === 'unknown'; generate(data.id, menu.current); } }}>重新生成{generateAction.reason && <span className="text-xs"> · {generateAction.reason}</span>}</DropdownMenuItem>
-        <DropdownMenuItem aria-description={pause.reason || undefined} disabled={!pause.enabled} title={pause.reason} onSelect={() => { if (menu.current) { handoff.current = true; editPause(data, menu.current); } }}>开口前停顿…</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => { if (menu.current) { handoff.current = true; history(data.id, menu.current); } }}>配音记录与保留音频</DropdownMenuItem>
+        <DropdownMenuItem data-speech-generate aria-label="重新生成" aria-description={generateAction.reason || undefined} disabled={!generateAction.enabled} title={generateAction.reason} onSelect={() => { if (menu.current) { handoff.current = latest?.state === 'unknown'; generate(data.id, menu.current); } }}><ReloadIcon aria-hidden />重新生成{generateAction.reason && <span className="text-xs"> · {generateAction.reason}</span>}</DropdownMenuItem>
+        <DropdownMenuItem aria-description={pause.reason || undefined} disabled={!pause.enabled} title={pause.reason} onSelect={() => { if (menu.current) { handoff.current = true; editPause(data, menu.current); } }}><TimerIcon aria-hidden />开口前停顿…</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { if (menu.current) { handoff.current = true; history(data.id, menu.current); } }}><CounterClockwiseClockIcon aria-hidden />配音记录与保留音频</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
     </div>

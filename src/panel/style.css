@@ -14,18 +14,21 @@
   --color-surface: #ffffff;
   --color-surface-subtle: #f5f7fb;
   --color-ink: #182136;
-  --color-ink-secondary: #56637a;
+  --color-ink-secondary: #536077;
   --color-accent: #339cff;
-  --color-focus: #3543a6;
-  --color-border: #dce2ec;
-  --color-hover: #edf1f8;
-  --color-ok: #3f6f4e;
-  --color-warning: #a15c07;
+  --color-focus: #414bb8;
+  --color-border: #dce1eb;
+  --color-hover: #e9edf7;
+  --color-ok: #17704f;
+  --color-warning: #925108;
   --color-warning-surface: #fdf6e7;
-  --color-running: #4f5bd5;
+  --color-running: #464fbd;
   --color-error: #b42318;
   --color-error-surface: #fdf1f0;
-  --color-row-selected: #e8eeff;
+  --color-row-selected: #ebefff;
+  --color-ok-surface: #eaf7f1;
+  --color-match: #fff0a6;
+  --color-current-match: #ffd35c;
   --color-grid-header: var(--color-surface-subtle);
 }
 
@@ -64,7 +67,7 @@
   font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--color-ink);
-  background: var(--color-surface);
+  background: var(--color-surface-subtle);
   font-synthesis: none;
 }
 /* 页面只在表格与浮层内部滚动；全局键盘轮廓也覆盖原生及第三方控件。 */

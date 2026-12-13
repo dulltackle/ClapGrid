@@ -1,3 +1,4 @@
+import { TrashIcon } from '@radix-ui/react-icons';
 import { useEffect, useRef, useState } from 'react';
 import type { Segment } from '../shared/contracts.js';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/index.js';
@@ -28,7 +29,7 @@ export function DeleteConfirm({ targets, draft, disabled, lock, onClose, onConfi
   return <AlertDialog open onOpenChange={open => { if (!open) onClose(); }}>
     <AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); restoreFocus(); }}>
       <AlertDialogHeader className="shrink-0 items-start text-left">
-        <AlertDialogTitle className="m-0">删除口播片段</AlertDialogTitle>
+        <AlertDialogTitle className="m-0 flex items-center gap-2"><TrashIcon aria-hidden className="size-5 text-destructive" />删除口播片段</AlertDialogTitle>
         <AlertDialogDescription className="m-0">{count === 1 ? '确定删除这个口播片段？' : `确定删除已勾选的 ${count} 个口播片段？`}</AlertDialogDescription>
       </AlertDialogHeader>
       <ul ref={focusWhenScrollable} aria-label="待删除片段" className="m-0 max-h-[min(40dvh,280px)] min-h-10 list-none divide-y divide-input overflow-y-auto overscroll-contain rounded-md border border-solid border-input bg-muted p-0">

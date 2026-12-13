@@ -59,11 +59,12 @@ export function SegmentScriptCell({ data, query, activeId, editorFor, speechLock
       input.focus({ preventScroll: true });
     } : undefined}
     className={`w-full min-w-0 [--speech-height:48px] max-[320px]:[--speech-height:80px]
+      min-[400px]:max-[481px]:group-has-[[data-segment-speech][data-extra-line]]/segment:[--speech-height:80px]
       max-[400px]:group-has-[[data-row-entry=speech-listen]]/segment:[--speech-height:80px]
       max-[320px]:group-has-[[data-row-entry=speech-listen]]/segment:[--speech-height:144px]
       ${data.pause ? 'min-h-[calc(var(--speech-height)+20px)] max-[320px]:min-h-[calc(var(--speech-height)+48px)]' : 'min-h-(--speech-height)'}
       rounded-md border border-solid px-[3px] py-[11px] text-base max-[721px]:px-px ${editing
-      ? 'flex max-h-[calc(var(--inline-editor-height,100dvh)_-_var(--space-2))] flex-col border-input bg-background focus-within:border-focus'
+      ? 'flex max-h-[calc(var(--inline-editor-height,100dvh)_-_var(--space-2))] flex-col border-input bg-background focus-within:border-focus focus-within:inset-ring focus-within:inset-ring-focus/15'
       : `border-transparent ${speechLock ? '' : 'cursor-text hover:bg-muted hover:inset-ring hover:inset-ring-input'}`}`}>
     {editor ?? <SearchText text={data.text} query={query} current={data.id === activeId} />}
   </div>;
@@ -78,28 +79,32 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
   const materials = segmentMaterials(data);
   const expanded = trayId === data.id;
   return <Popover open={expanded} onOpenChange={open => { if (open !== expanded) toggleTray(data.id); }}><div data-segment-support className="flex items-center gap-0.5 pt-2">
-    <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground max-[721px]:px-0.5 max-[481px]:w-8 aria-expanded:bg-row-selected aria-expanded:text-primary" disabled={!connected} title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
+    <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground hover:text-primary max-[721px]:px-0.5 max-[481px]:w-8 aria-expanded:bg-row-selected aria-expanded:text-primary" disabled={!connected} title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
       {materials.length ? <span className="flex items-center gap-1.5 max-[721px]:gap-0.5 max-[481px]:gap-px" aria-hidden>
-        <span className="flex gap-0.5">{materials.slice(0, 3).map((assetId, index) => <span key={`${index}-${assetId}`} className="relative flex size-6 items-center justify-center overflow-hidden rounded-sm border border-solid border-input bg-muted max-[721px]:h-4 max-[721px]:w-3 max-[481px]:not-first:hidden"><ImageIcon className="size-3 text-muted-foreground" /><img src={`${panelServiceUrl()}/api/media/${assetId}/thumbnail`} alt="" className="absolute inset-0 h-full w-full object-cover" onError={event => { event.currentTarget.hidden = true; }} /></span>)}</span>
+        <span className="flex gap-0.5">{materials.slice(0, 3).map((assetId, index) => <span key={`${index}-${assetId}`} className="relative flex size-6 items-center justify-center overflow-hidden rounded-sm border border-solid border-input bg-muted max-[721px]:h-4 max-[721px]:w-3 max-[481px]:w-4 max-[481px]:not-first:hidden"><ImageIcon className="size-3 text-muted-foreground" /><img src={`${panelServiceUrl()}/api/media/${assetId}/thumbnail`} alt="" className="absolute inset-0 h-full w-full object-cover" onError={event => { event.currentTarget.hidden = true; }} /></span>)}</span>
         <span className="text-xs tabular-nums">{materials.length}</span>
-      </span> : <span className="flex items-center gap-1 text-xs max-[481px]:text-primary"><PlusIcon aria-hidden className="max-[481px]:hidden" />素材</span>}
+      </span> : <span className="flex items-center gap-1 text-sm max-[481px]:text-xs max-[481px]:text-primary"><PlusIcon aria-hidden className="max-[481px]:hidden" />素材</span>}
     </Button></PopoverTrigger>
-    <PopoverContent aria-label={`片段 ${data.order} 素材面板`} className="w-[min(452px,calc(100vw-24px))] rounded-xl p-0"><section id={`materials-${data.id}`} aria-label={`片段 ${data.order} 的画面素材`} className="flex min-w-0 flex-col">
-      <div className="flex min-w-0 items-center gap-2 border-b border-input bg-muted px-4 py-2">
-        <span className="mr-auto text-sm font-semibold">片段 {data.order} · 画面素材 <span className="ml-1 text-xs font-normal text-muted-foreground">{materials.length}</span></span>
-        <Button variant="ghost" size="sm" className={`text-primary ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!actions.associate.enabled} title={actions.associate.reason} aria-label={`为片段 ${data.order} 添加画面素材`} onClick={event => associate(data.id, event.currentTarget)}><PlusIcon aria-hidden />添加</Button>
+    <PopoverContent aria-label={`片段 ${data.order} 素材面板`} className="w-[min(452px,calc(100vw-24px))] overscroll-contain rounded-xl p-0"><section id={`materials-${data.id}`} aria-label={`片段 ${data.order} 的画面素材`} className="flex min-w-0 flex-col">
+      <div className="sticky top-0 z-10 flex min-w-0 items-center gap-1 border-b border-input bg-background px-3 py-2 max-[361px]:px-2">
+        <span className="mr-auto text-sm font-semibold">片段 {data.order} · 画面素材 <span className="ml-1 rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">{materials.length}</span></span>
+        <Button variant="ghost" size="sm" className={`bg-row-selected text-primary hover:bg-primary/15 hover:text-primary ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!actions.associate.enabled} title={actions.associate.reason} aria-label={`为片段 ${data.order} 添加画面素材`} onClick={event => associate(data.id, event.currentTarget)}><PlusIcon aria-hidden />添加</Button>
         <Button variant="ghost" size="sm" className="size-8 p-0 text-muted-foreground" aria-label="关闭素材面板" onClick={() => toggleTray(data.id)}><Cross2Icon aria-hidden /></Button>
       </div>
-      <div className="grid min-w-0 grid-cols-2 gap-3 p-4" tabIndex={0} aria-label="本句素材列表">
-        {!materials.length && <span className="col-span-2 flex flex-col items-center gap-2 py-3 text-center text-sm text-muted-foreground"><ImageIcon aria-hidden className="size-5" />本句暂无素材，可添加项目中的图片或视频，也可从本地导入。</span>}
+      <div className="grid min-w-0 scroll-mt-14 grid-cols-2 gap-3 p-3 max-[361px]:grid-cols-1 [&_button]:scroll-mt-14" tabIndex={0} aria-label="本句素材列表">
+        {!materials.length && <span className="col-span-full flex flex-col items-center gap-2 py-4 text-center text-sm text-muted-foreground [@media(max-height:420px)]:py-1"><ImageIcon aria-hidden className="size-6 [@media(max-height:420px)]:hidden" /><strong className="font-medium text-foreground">本句暂无素材</strong>点击「添加」，选择项目素材或导入本地图片、视频。</span>}
         {materials.map((assetId, index) => {
           const asset = assets.find(asset => asset.id === assetId);
           const image = asset?.kind === 'image'; const name = asset?.name ?? '缺失素材';
           return <div key={`${index}-${assetId}`} className="min-w-0">
-            <button className="relative block aspect-video w-full cursor-pointer overflow-hidden rounded-md border-0 bg-muted p-0" aria-label={`${image ? '查看' : '播放'}原件 ${name}`} onClick={event => preview(assetId, event.currentTarget)}><img src={`${panelServiceUrl()}/api/media/${assetId}/thumbnail`} alt="" className="h-full w-full object-cover" /><span className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-background px-1 py-0.5 text-xs text-foreground"><EnterFullScreenIcon aria-hidden className="size-3" />原件</span></button>
+            <button className="relative block aspect-video w-full cursor-pointer overflow-hidden rounded-md border border-input bg-muted p-0 hover:border-primary" aria-label={`${image ? '查看' : '播放'}原件 ${name}`} onClick={event => preview(assetId, event.currentTarget)}>
+              <img src={`${panelServiceUrl()}/api/media/${assetId}/thumbnail`} alt="" className="peer h-full w-full object-cover" onError={event => { event.currentTarget.hidden = true; }} />
+              <span aria-hidden className="absolute inset-0 hidden items-center justify-center text-xs text-muted-foreground peer-[[hidden]]:flex">暂无缩略图</span>
+              <span className="absolute right-1 bottom-1 flex items-center gap-1 rounded bg-ink/80 px-1.5 py-1 text-xs text-white"><EnterFullScreenIcon aria-hidden className="size-3" />原件</span>
+            </button>
             <div className="mt-1 flex min-w-0 items-center gap-1">
               <button type="button" className={`flex min-w-0 flex-1 min-h-8 cursor-pointer items-center gap-1 rounded border-0 bg-transparent p-0 text-left text-xs hover:bg-ui-accent disabled:cursor-default ${segmentEditingBusy && asset ? 'disabled:opacity-100' : 'disabled:opacity-50'}`} disabled={!asset || !actions.associate.enabled} aria-label={`重命名素材 ${name}`} title={`重命名：${name}`} onClick={event => asset && rename(asset, event.currentTarget)}><span className="min-w-0 flex-1 truncate">{name}</span><Pencil1Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" /></button>
-              <Button variant="ghost" size="sm" className={`size-8 shrink-0 p-0 text-muted-foreground ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!actions.associate.enabled} aria-label={`移出本句 ${name}`} title="移出本句" onClick={() => { trayTrigger.current?.focus(); unlink(data, index); }}><MinusIcon aria-hidden /></Button>
+              <Button variant="ghost" size="sm" className={`size-8 shrink-0 p-0 text-muted-foreground hover:bg-error-surface hover:text-destructive ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!actions.associate.enabled} aria-label={`移出本句 ${name}`} title="移出本句" onClick={() => { trayTrigger.current?.focus(); unlink(data, index); }}><MinusIcon aria-hidden /></Button>
             </div>
             <div className="text-xs text-muted-foreground">{image ? '图片' : '视频'}{asset?.width && asset.height ? ` · ${asset.width} × ${asset.height}` : ''}</div>
             {asset?.derivation && <MaterialDerivationDetails derivation={asset.derivation} assets={assets} onOpen={preview} />}
@@ -131,18 +136,18 @@ function segmentPreviewState(segment: Segment, previews: ExportTask[]) {
   return { label: '未生成', reason, Icon: MinusCircledIcon, color: 'text-muted-foreground' };
 }
 
-export function SegmentPreviewCell({ data, previews, connected, play }: {
-  data?: Segment; previews: ExportTask[]; connected: boolean;
+export function SegmentPreviewCell({ data, previews, connected, play, showLabel }: {
+  data?: Segment; previews: ExportTask[]; connected: boolean; showLabel: boolean;
   play: (task: ExportTask, trigger: HTMLButtonElement) => void;
 }) {
   if (!data) return null;
   const { label, reason, Icon, color, ready } = segmentPreviewState(data, previews);
   const description = [`片段 ${data.order} 的${previewLabel}`, label, reason, !connected && '服务连接已断开'].filter(Boolean).join('，');
   return <div className="flex justify-center pt-2">
-    <Button variant="ghost" size="icon-sm" data-row-entry="composed-preview" className="disabled:pointer-events-auto disabled:opacity-100 disabled:hover:bg-transparent"
+    <Button variant="ghost" size="icon-sm" data-row-entry="composed-preview" className={`gap-1 text-xs disabled:pointer-events-auto disabled:opacity-100 disabled:hover:bg-transparent ${color} ${showLabel ? 'w-auto px-2' : ''} ${ready ? 'bg-ok-surface hover:bg-ok/15 hover:text-ok' : ''}`}
       title={description} aria-label={description} disabled={!connected || !ready}
       onClick={event => { if (connected && ready) play(ready, event.currentTarget); }}>
-      <Icon aria-hidden className={color} />
+      <Icon aria-hidden />{showLabel && label}
     </Button>
   </div>;
 }
