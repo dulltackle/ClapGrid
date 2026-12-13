@@ -156,6 +156,32 @@ for (const [key, column, next, inline] of [
   } finally { grant.release(); }
 });
 
+test('等待修改权时点击另一行后立即按 Esc，延迟的点击不能重开编辑', async ({ page, project }) => {
+  const [a, b] = await project.seed(['A', 'B']);
+  const grant = await holdRequest(page, '/api/edit-session');
+  let requests = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/edit-session') requests++; });
+  const input = page.getByLabel('文案全文', { exact: true });
+  try {
+    await page.goto(project.url);
+    await page.locator(`[row-id="${a}"] [data-segment-script]`).click();
+    await grant.received;
+    await input.fill('A 草稿');
+    // 固定先收到 Esc、后派发 AG Grid 异步点击回调的顺序。
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    await page.locator(`[row-id="${b}"] [data-segment-script]`).click();
+    await input.press('Escape');
+    await page.clock.runFor(100);
+    await page.clock.resume();
+  } finally { grant.release(); }
+  await grant.answered;
+  await expect(input).toHaveCount(0);
+  await expect.poll(async () => (await project.status()).modification).toBeNull();
+  expect(requests).toBe(1);
+  expect((await project.status()).snapshot.segments[0]!.text).toBe('A');
+});
+
 for (const action of ['最后目标', '补字撤销', 'Esc 放弃'] as const) test(`待保存的文案支持${action}`, async ({ page, project }) => {
   const [a, b, c] = await project.seed(['A', 'B', 'C']);
   const grant = await holdRequest(page, '/api/edit-session');

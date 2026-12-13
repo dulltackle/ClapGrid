@@ -24,7 +24,7 @@ import { flushSync } from 'react-dom';
 import {
   CellStyleModule, ClientSideRowModelApiModule, ColumnApiModule, LocaleModule, RowApiModule,
   RowAutoHeightModule, RowSelectionModule, RowStyleModule, ScrollApiModule,
-  SELECTION_COLUMN_ID, themeQuartz, type ColDef, type GridApi,
+  themeQuartz, type ColDef, type GridApi,
 } from 'ag-grid-community';
 import { AgGridProvider, AgGridReact } from 'ag-grid-react';
 import { queryStatus, querySpeech, submitSpeech, setVoice, importMaterial, renameMaterial, queryVisualPreviews, beginEdit, connectTable, modifyUserBatch, type TableSession } from '../shared/client.js';
@@ -938,10 +938,29 @@ export function App() {
       rowControlTab(event);
     }} onClick={event => {
       const target = event.target as HTMLElement;
-      const cell = target.closest('.segment-check, .segment-check-header');
-      if (!cell || target.closest('.ag-checkbox-input-wrapper')) return;
-      const checkbox = cell.querySelector<HTMLInputElement>('input[type="checkbox"]');
-      if (checkbox && !checkbox.disabled) checkbox.click();
+      const check = target.closest('.segment-check, .segment-check-header');
+      if (check) {
+        if (target.closest('.ag-checkbox-input-wrapper')) return;
+        const checkbox = check.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        if (checkbox && !checkbox.disabled) checkbox.click();
+        return;
+      }
+      // AG Grid 异步派发 onCellClicked，可能在随后的 Esc 放弃草稿后才执行切行。
+      const cell = target.closest('[role="gridcell"]');
+      if (!cell || !event.currentTarget.contains(cell)) return;
+      if (target.closest('[data-segment-script]')) {
+        const id = cell.closest('[row-id]')?.getAttribute('row-id');
+        if (scriptLock || !id) return;
+        const viewport = gridElement.current?.querySelector('.ag-grid-viewport');
+        const bounds = cell.getBoundingClientRect();
+        const index = grid.current?.getRowNode(id)?.rowIndex;
+        if (viewport && bounds.height > viewport.clientHeight && bounds.top < viewport.getBoundingClientRect().top && index != null) {
+          grid.current?.ensureIndexVisible(index, 'top');
+        }
+        segmentDetail.navigate({ id, preventScroll: true });
+      } else if (segmentDetail.draft && !target.closest('[data-inline-editor], button, input, textarea, select, a, [contenteditable="true"]')) {
+        segmentDetail.navigate(null);
+      }
     }} onContextMenuCapture={event => {
       const target = event.target as HTMLElement;
       // 序号兼作拖动手柄，仍是本行菜单的入口；其余控件保留自己的右键行为。
@@ -979,21 +998,6 @@ export function App() {
         const ids: string[] = []; event.api.forEachNodeAfterFilterAndSort(node => { if (node.data) ids.push(node.data.id); });
         setDisplayOrder(previous => previous.join('\0') === ids.join('\0') ? previous : ids);
         if (currentMatch) { const index = event.api.getRowNode(currentMatch)?.rowIndex; if (index != null) searchAnchor.current = index; }
-      }}
-      onCellClicked={event => {
-        const target = event.event?.target as HTMLElement | undefined;
-        if (event.colDef.field === 'text' && event.data && target?.closest('[data-segment-script]')) {
-          if (scriptLock) return;
-          const viewport = gridElement.current?.querySelector('.ag-grid-viewport');
-          const bounds = target.closest('[role="gridcell"]')?.getBoundingClientRect();
-          if (viewport && bounds && bounds.height > viewport.clientHeight && bounds.top < viewport.getBoundingClientRect().top && event.rowIndex != null) {
-            event.api.ensureIndexVisible(event.rowIndex, 'top');
-          }
-          segmentDetail.navigate({ id: event.data.id, preventScroll: true });
-        } else if (segmentDetail.draft && target && event.column.getColId() !== SELECTION_COLUMN_ID
-          && !target.closest('[data-inline-editor], button, input, textarea, select, a, [contenteditable="true"]')) {
-          segmentDetail.navigate(null);
-        }
       }}
       getRowId={params => params.data.id}
 
