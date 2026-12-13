@@ -111,6 +111,21 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 780, height: 579 
   });
 }
 
+test('宽面板收窄后仍能读整句，配音和素材操作不遮挡文案', async ({ page, project }) => {
+  const [id] = await project.seed(['清晨六点，面包店拉开了卷帘门。']);
+  await page.goto(project.url);
+  const first = row(page, id!);
+  await expect(first).toBeVisible();
+  for (const width of [360, 640, 420]) {
+    await page.setViewportSize({ width, height: 540 });
+    const script = first.locator('.text-summary');
+    await expect.poll(async () => script.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(width === 640 ? 240 : 90);
+    await expect(first.getByRole('button', { name: '生成配音', exact: true })).toContainText('生成');
+    await expect(first.getByRole('button', { name: /片段 1 画面素材/ })).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.ag-body-horizontal-scroll')).not.toBeVisible();
+  }
+});
+
 for (const [width, height] of [[1600, 1000], [780, 579], [541, 579], [420, 800], [420, 360]]) {
   test(`单行片段、固定入口与内部滚动保留完整布局 ${width}×${height}`, async ({ page, project }) => {
     await page.setViewportSize({ width: width!, height: height! });

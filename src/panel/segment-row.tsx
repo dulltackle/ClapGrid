@@ -58,7 +58,11 @@ export function SegmentScriptCell({ data, query, activeId, editorFor, speechLock
       api.setFocusedCell(node.rowIndex, 'text');
       input.focus({ preventScroll: true });
     } : undefined}
-    className={`w-full min-w-0 min-h-12 max-[720px]:min-h-[70px] max-[480px]:min-h-[80px] min-[601px]:max-[640px]:min-h-[80px] rounded-md border border-solid px-[3px] py-[11px] text-base max-[600px]:px-px ${editing
+    className={`w-full min-w-0 [--speech-height:48px] max-[320px]:[--speech-height:80px]
+      max-[400px]:group-has-[[data-row-entry=speech-listen]]/segment:[--speech-height:80px]
+      max-[320px]:group-has-[[data-row-entry=speech-listen]]/segment:[--speech-height:144px]
+      ${data.pause ? 'min-h-[calc(var(--speech-height)+20px)] max-[320px]:min-h-[calc(var(--speech-height)+48px)]' : 'min-h-(--speech-height)'}
+      rounded-md border border-solid px-[3px] py-[11px] text-base max-[721px]:px-px ${editing
       ? 'flex max-h-[calc(var(--inline-editor-height,100dvh)_-_var(--space-2))] flex-col border-input bg-background focus-within:border-focus'
       : `border-transparent ${speechLock ? '' : 'cursor-text hover:bg-muted hover:inset-ring hover:inset-ring-input'}`}`}>
     {editor ?? <SearchText text={data.text} query={query} current={data.id === activeId} />}
@@ -74,20 +78,20 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
   const materials = segmentMaterials(data);
   const expanded = trayId === data.id;
   return <Popover open={expanded} onOpenChange={open => { if (open !== expanded) toggleTray(data.id); }}><div data-segment-support className="flex items-center gap-0.5 pt-2">
-    <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground max-[600px]:px-0.5" disabled={!connected} title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
-      {materials.length ? <span className="flex items-center gap-1.5 max-[600px]:gap-0.5" aria-hidden>
-        <span className="flex gap-0.5">{materials.slice(0, 3).map((assetId, index) => <span key={`${index}-${assetId}`} className="relative flex size-6 items-center justify-center overflow-hidden rounded-sm border border-solid border-input bg-muted max-[600px]:h-4 max-[600px]:w-3"><ImageIcon className="size-3 text-muted-foreground" /><img src={`${panelServiceUrl()}/api/media/${assetId}/thumbnail`} alt="" className="absolute inset-0 h-full w-full object-cover" onError={event => { event.currentTarget.hidden = true; }} /></span>)}</span>
+    <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground max-[721px]:px-0.5 max-[481px]:w-8 aria-expanded:bg-row-selected aria-expanded:text-primary" disabled={!connected} title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
+      {materials.length ? <span className="flex items-center gap-1.5 max-[721px]:gap-0.5 max-[481px]:gap-px" aria-hidden>
+        <span className="flex gap-0.5">{materials.slice(0, 3).map((assetId, index) => <span key={`${index}-${assetId}`} className="relative flex size-6 items-center justify-center overflow-hidden rounded-sm border border-solid border-input bg-muted max-[721px]:h-4 max-[721px]:w-3 max-[481px]:not-first:hidden"><ImageIcon className="size-3 text-muted-foreground" /><img src={`${panelServiceUrl()}/api/media/${assetId}/thumbnail`} alt="" className="absolute inset-0 h-full w-full object-cover" onError={event => { event.currentTarget.hidden = true; }} /></span>)}</span>
         <span className="text-xs tabular-nums">{materials.length}</span>
-      </span> : <span className="flex items-center gap-1 text-xs"><PlusIcon aria-hidden />素材</span>}
+      </span> : <span className="flex items-center gap-1 text-xs max-[481px]:text-primary"><PlusIcon aria-hidden className="max-[481px]:hidden" />素材</span>}
     </Button></PopoverTrigger>
     <PopoverContent aria-label={`片段 ${data.order} 素材面板`} className="w-[min(452px,calc(100vw-24px))] rounded-xl p-0"><section id={`materials-${data.id}`} aria-label={`片段 ${data.order} 的画面素材`} className="flex min-w-0 flex-col">
-      <div className="flex min-w-0 items-center gap-2 px-4 pb-3 pt-3">
-        <span className="mr-auto text-sm font-medium">画面素材 <span className="ml-1 text-xs font-normal text-muted-foreground">{materials.length}</span></span>
+      <div className="flex min-w-0 items-center gap-2 border-b border-input bg-muted px-4 py-2">
+        <span className="mr-auto text-sm font-semibold">片段 {data.order} · 画面素材 <span className="ml-1 text-xs font-normal text-muted-foreground">{materials.length}</span></span>
         <Button variant="ghost" size="sm" className={`text-primary ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!actions.associate.enabled} title={actions.associate.reason} aria-label={`为片段 ${data.order} 添加画面素材`} onClick={event => associate(data.id, event.currentTarget)}><PlusIcon aria-hidden />添加</Button>
         <Button variant="ghost" size="sm" className="size-8 p-0 text-muted-foreground" aria-label="关闭素材面板" onClick={() => toggleTray(data.id)}><Cross2Icon aria-hidden /></Button>
       </div>
-      <div className="grid min-w-0 grid-cols-2 gap-3 px-4 pb-4" tabIndex={0} aria-label="本句素材列表">
-        {!materials.length && <span className="col-span-2 py-6 text-center text-xs text-muted-foreground">添加本句需要的图片或视频，编排交给 agent。</span>}
+      <div className="grid min-w-0 grid-cols-2 gap-3 p-4" tabIndex={0} aria-label="本句素材列表">
+        {!materials.length && <span className="col-span-2 flex flex-col items-center gap-2 py-3 text-center text-sm text-muted-foreground"><ImageIcon aria-hidden className="size-5" />本句暂无素材，可添加项目中的图片或视频，也可从本地导入。</span>}
         {materials.map((assetId, index) => {
           const asset = assets.find(asset => asset.id === assetId);
           const image = asset?.kind === 'image'; const name = asset?.name ?? '缺失素材';
@@ -149,5 +153,5 @@ export function SegmentOrderCell({ data, actionsFor, drag, segmentEditingBusy }:
   drag: Pick<ReturnType<typeof useSegmentDrag>, 'keyboard' | 'start'>;
 }) {
   if (!data) return null;
-  return <span className="flex justify-center pt-2"><button className={`group/order relative flex h-8 w-full min-w-8 cursor-grab touch-none items-center justify-center rounded-md border-0 bg-transparent p-0 text-foreground hover:bg-ui-accent active:cursor-grabbing disabled:cursor-default ${segmentEditingBusy ? 'disabled:opacity-100' : 'disabled:opacity-30'}`} aria-label={`拖动片段 ${data.order}`} disabled={!actionsFor(data).drag.enabled} title={actionsFor(data).drag.reason || '拖动序号调整片段顺序'} onKeyDown={event => drag.keyboard(event, data.id)} onPointerDownCapture={event => drag.start(event, data.id)} onClick={event => event.stopPropagation()}><span data-segment-order className="tabular-nums group-hover/order:invisible group-focus-visible/order:invisible group-aria-selected/segment:font-medium group-aria-selected/segment:text-primary">{data.order}</span><DragHandleDots2Icon aria-hidden className="absolute size-4 opacity-0 group-hover/order:opacity-100 group-focus-visible/order:opacity-100" /></button></span>;
+  return <span className="flex justify-center pt-2"><button className={`group/order relative flex h-8 w-full min-w-8 cursor-grab touch-none items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground hover:bg-ui-accent hover:text-primary active:cursor-grabbing disabled:cursor-default ${segmentEditingBusy ? 'disabled:opacity-100' : 'disabled:opacity-30'}`} aria-label={`拖动片段 ${data.order}`} disabled={!actionsFor(data).drag.enabled} title={actionsFor(data).drag.reason || '拖动序号调整片段顺序'} onKeyDown={event => drag.keyboard(event, data.id)} onPointerDownCapture={event => drag.start(event, data.id)} onClick={event => event.stopPropagation()}><span data-segment-order className="tabular-nums group-hover/order:invisible group-focus-visible/order:invisible group-aria-selected/segment:font-medium group-aria-selected/segment:text-primary">{data.order}</span><DragHandleDots2Icon aria-hidden className="absolute size-4 opacity-0 group-hover/order:opacity-100 group-focus-visible/order:opacity-100" /></button></span>;
 }

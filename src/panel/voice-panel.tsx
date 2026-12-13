@@ -13,24 +13,27 @@ export function VoicePanel({ speech, disabled, busy, error, onChange, onClose, r
   restoreFocus: () => void;
 }) {
   const close = () => { if (!busy) onClose(); };
-  return <DetailPanel title="统一声音设置" onClose={close} restoreFocus={restoreFocus}
-    description={`文案通过 TokenDance seed-tts-2.0 生成配音，可能产生费用。配置位置：${speech.configPath}，键名 TOKENDANCE_KEY。已配置不代表服务已验证。`}>
-    <div className="flex flex-wrap items-center gap-2">
-      <label className="flex min-w-0 flex-1 basis-48 flex-col gap-2 text-sm">统一音色
+  return <DetailPanel title="统一声音设置" className="w-[560px]" onClose={close} restoreFocus={restoreFocus}
+    description="更改音色或语速后自动保存。使用 TokenDance seed-tts-2.0 生成配音可能产生费用。">
+    <div className="grid grid-cols-2 gap-3 max-[360px]:grid-cols-1">
+      <label className="flex min-w-0 flex-col gap-1 text-sm">统一音色
         <NativeSelect aria-label="统一音色" disabled={disabled} value={speech.voice.speaker} onChange={event => onChange({ ...speech.voice, speaker: event.target.value as Voice['speaker'] })}>
           <option value="zh_female_vv_uranus_bigtts">vivi 2.0</option>
           <option value="zh_female_santongyongns_saturn_bigtts">流畅女声</option>
           <option value="zh_male_ruyayichen_saturn_bigtts">儒雅逸辰</option>
         </NativeSelect>
       </label>
-      <label className="flex min-w-0 flex-1 basis-48 flex-col gap-2 text-sm">统一语速 {(1 + speech.voice.speechRate / 100).toFixed(2)} 倍
+      <label className="flex min-w-0 flex-col gap-1 text-sm">统一语速
         <NativeSelect aria-label="统一语速" disabled={disabled} value={speech.voice.speechRate} onChange={event => onChange({ ...speech.voice, speechRate: Number(event.target.value) })}>
           {Array.from({ length: 151 }, (_, index) => index - 50).map(rate => <option key={rate} value={rate}>{(1 + rate / 100).toFixed(2)} 倍</option>)}
         </NativeSelect>
       </label>
-      <span className="text-xs text-muted-foreground">TokenDance 凭据：{speech.configured ? '已配置' : '未配置'}</span>
+    </div>
+    <div className="space-y-1 rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+      <p className={speech.configured ? 'font-medium text-foreground' : 'font-medium text-warning'}>TokenDance 凭据：{speech.configured ? '已配置' : '未配置'}</p>
+      <p>配置位置：{speech.configPath}，键名 TOKENDANCE_KEY。已配置不代表服务已验证。</p>
     </div>
     {error && <p role="alert" className="m-0 text-sm text-destructive">{error}</p>}
-    <Button variant="outline" size="sm" className="shrink-0 self-start border-input text-foreground" disabled={busy} onClick={close}>关闭声音设置</Button>
+    <Button variant="outline" size="sm" className="self-end" disabled={busy} onClick={close}>关闭声音设置</Button>
   </DetailPanel>;
 }

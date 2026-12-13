@@ -1,9 +1,8 @@
 import type { Page } from '@playwright/test';
-import { executablePath } from './helpers/panel-chrome.js';
 import { test, expect } from './helpers/project.js';
 
 // Chromium 无头模式默认隐藏滚动条，会掩盖滚动条改变可用列宽的问题。
-test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'], executablePath } });
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 const sideColumns = '[role="columnheader"]:is([col-id="materials"], [col-id="speech"]), [data-segment-support], [data-segment-speech] > button';
 
 test('草稿增高和退出编辑使表格跨过纵向滚动阈值时，素材和配音列保持位置', async ({ page, project }) => {

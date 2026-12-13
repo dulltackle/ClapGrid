@@ -1,6 +1,38 @@
 import { randomUUID } from 'node:crypto';
+import { panelTheme } from './helpers/theme-contract.js';
 import { test, expect } from './helpers/media-project.js';
 import { importVideo, querySpeech, submitSpeech } from '../src/shared/client.js';
+
+test('极窄面板试听旧配音时，进度、停顿、菜单和素材都在行内', async ({ page, project }, testInfo) => {
+  const [id] = await project.seed(['清晨', '第二句']);
+  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
+  const current = async () => (await project.status()).snapshot.segments[0]!;
+  await project.modify({ changes: [{ kind: 'pause', expected: await current(), seconds: 1.23 }] });
+  await project.modify({ changes: [{ kind: 'edit', expected: await current(), text: '清晨六点' }] });
+  await page.setViewportSize({ width: 280, height: 540 });
+  await page.goto(project.url);
+  const first = page.locator(`[row-id="${id}"]`);
+  await first.getByRole('button', { name: '试听旧配音' }).click();
+  await first.getByRole('button', { name: '暂停试听' }).press('Enter');
+  await expect(first.getByRole('slider')).toBeVisible();
+  const menu = first.getByRole('button', { name: '片段 1 配音更多操作' });
+  for (const width of [280, 320, 360, 420, 900]) {
+    await page.setViewportSize({ width, height: 540 });
+    await expect(page.locator('.ag-body-horizontal-scroll')).not.toBeVisible();
+    await expect(first.getByRole('button', { name: /画面素材/ })).toBeInViewport({ ratio: 1 });
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => first.evaluate(row => {
+      const cell = row.querySelector('[col-id="speech"]')!.getBoundingClientRect();
+      const content = row.querySelector('[data-segment-speech]')!;
+      const pause = content.lastElementChild!.getBoundingClientRect();
+      const controls = content.firstElementChild!.getBoundingClientRect();
+      return pause.top - controls.bottom >= 4 && cell.bottom - pause.bottom >= 4 && content.scrollWidth <= content.clientWidth;
+    })).toBe(true);
+    if (width >= 320) await expect.poll(async () => (await page.locator('.ag-row[row-index="1"]').boundingBox())!.height).toBeLessThanOrEqual(52);
+    await page.screenshot({ path: testInfo.outputPath(`speech-${width}.png`) });
+  }
+});
 
 for (const environment of ['wide', 'compact', 'touch'] as const) test.describe(environment, () => {
   test.use({ viewport: environment === 'wide' ? { width: 1200, height: 800 } : { width: 780, height: 579 }, hasTouch: environment === 'touch', isMobile: environment === 'touch' });
@@ -46,7 +78,7 @@ for (const environment of ['wide', 'compact', 'touch'] as const) test.describe(e
     await pause.focus();
     await page.keyboard.press('Tab');
     await expect(slider).toBeFocused();
-    await expect(slider).toHaveCSS('outline', 'rgb(39, 39, 42) solid 2px');
+    await expect(slider).toHaveCSS('outline', `${panelTheme.color.focus} solid 2px`);
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
     await slider.press('Home'); await slider.press('ArrowRight');

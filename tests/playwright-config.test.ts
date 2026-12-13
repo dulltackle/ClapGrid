@@ -2,7 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { chromium, type Browser } from 'playwright-core';
+import { afterEach, expect, test, vi } from 'vitest';
+import { preparePanelChromium } from '../scripts/ci/test-image/panel-chromium.js';
 
 const directories: string[] = [];
 afterEach(() => {
@@ -35,20 +37,29 @@ function loadConfig(runDirectory?: string, workerIndex?: string, acceptance = fa
   `], { cwd: resolve('.'), env, encoding: 'utf8' });
 }
 
-test.runIf(process.platform === 'linux' && process.arch === 'x64')('面板默认使用 CI 镜像锁定的 Chrome', () => {
-  const version = readFileSync('scripts/ci/test-image/Dockerfile', 'utf8').match(/^ARG CHROME_VERSION=(.+)$/m)![1];
-  const result = loadConfig();
+test.each([undefined, '/custom/chrome'])('面板使用 Playwright 配套的完整 Chromium，CHROME_BIN=%s', chromeBin => {
+  const result = loadConfig(undefined, undefined, false, chromeBin);
   expect(result.status, result.stderr).toBe(0);
   const config = JSON.parse(result.stdout);
   expect(config.globalSetup).toContain('./tests/helpers/panel-chrome.ts');
-  expect(config.executablePath).toContain(`/chrome-${version}/chrome-linux64/chrome`);
-  expect(config.channel).toBeUndefined();
+  expect(config.executablePath).toBeUndefined();
+  expect(config.channel).toBe('chromium');
 });
 
-test('显式 CHROME_BIN 优先于本地缓存', () => {
-  const result = loadConfig(undefined, undefined, false, '/custom/chrome');
-  expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout).executablePath).toBe('/custom/chrome');
+test('本地 Chromium 仅补丁号不符也停止测试并关闭试启动的浏览器', async () => {
+  const manifest = JSON.parse(readFileSync('node_modules/playwright-core/browsers.json', 'utf8'));
+  const expected = manifest.browsers.find((entry: { name: string }) => entry.name === 'chromium').browserVersion;
+  const actual = expected.replace(/\d+$/, (patch: string) => String(Number(patch) + 1));
+  const close = vi.fn();
+  const path = vi.spyOn(chromium, 'executablePath').mockReturnValue(process.execPath);
+  const launch = vi.spyOn(chromium, 'launch').mockResolvedValue({ version: () => actual, close } as unknown as Browser);
+  try {
+    await expect(preparePanelChromium()).rejects.toThrow(`面板 Chromium 为 ${actual}，playwright-core/browsers.json 要求 ${expected}`);
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    launch.mockRestore();
+    path.mockRestore();
+  }
 });
 
 test('显式运行目录承载全部 Playwright 原生产物', () => {

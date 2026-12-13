@@ -110,6 +110,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/test-environment
+      - name: 按锁定的 Playwright 准备面板 Chromium
+        run: |
+          node --input-type=module -e '
+            import { preparePanelChromium } from "./scripts/ci/test-image/panel-chromium.ts";
+            await preparePanelChromium({ replaceMismatch: true });
+          ' 2>&1 | tee -a logs/environment.log
       - name: 全套 Playwright 浏览器测试（分片）
         id: playwright
         env:

@@ -1,6 +1,57 @@
 import { test, expect } from './helpers/project.js';
 import { holdResponse } from './helpers/response-gate.js';
 
+test('键盘查找保留草稿和勾选，重新查找选中原词，不接管弹窗快捷键', async ({ page, project }) => {
+  await project.seed(['第一句', '第二句']);
+  await page.goto(project.url);
+  const first = page.locator('.ag-row[row-index="0"]');
+  const checked = first.locator('input[type="checkbox"]');
+  await checked.check();
+  await first.locator('[data-segment-script]').click();
+  const draft = page.getByLabel('文案全文', { exact: true });
+  await draft.fill('尚未保存');
+  await draft.press('Control+f');
+  const query = page.getByLabel('查找文案', { exact: true });
+  await expect(query).toBeFocused();
+  await query.fill('第二句');
+  await expect(page.locator('mark')).toHaveText('第二句');
+  await query.press('Meta+f');
+  await page.keyboard.insertText('二');
+  await expect(query).toHaveValue('二');
+  await query.press('Escape');
+  await expect(draft).toHaveValue('尚未保存');
+  await expect(checked).toBeChecked();
+  expect((await project.status()).snapshot.segments[0]!.text).toBe('第一句');
+  await page.getByRole('button', { name: '更多', exact: true }).click();
+  await page.keyboard.press('Control+f');
+  await expect(page.getByRole('dialog', { name: '更多操作' })).toBeVisible();
+  await expect(query).toHaveCount(0);
+});
+
+test('窄面板查找不遮挡首行，清空后可接着输入，导航按钮也可按 Esc 关闭', async ({ page, project }) => {
+  await page.setViewportSize({ width: 420, height: 360 });
+  await project.seed(['第一句', '第二句']);
+  await page.goto(project.url);
+  const trigger = page.getByRole('button', { name: '查找', exact: true });
+  await trigger.click();
+  const query = page.getByLabel('查找文案', { exact: true });
+  await query.fill('句');
+  const search = page.getByRole('dialog', { name: '查找口播片段' });
+  await expect(page.locator('mark')).toHaveCount(2);
+  const bounds = (await search.boundingBox())!;
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual((await page.locator('.ag-row[row-id]').first().boundingBox())!.y);
+  await search.getByRole('button', { name: '清空查找' }).click();
+  await expect(query).toBeFocused();
+  await expect(query).toHaveValue('');
+  await expect(page.locator('mark')).toHaveCount(0);
+  await query.fill('第二句');
+  await search.getByRole('button', { name: '下一个' }).press('Escape');
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page.keyboard.insertText('一');
+  await expect(query).toHaveValue('一');
+});
+
 for (const [width, height] of [[1600, 1000], [420, 720], [420, 360]]) test(`查找高亮、循环与勾选独立 ${width}×${height}`, async ({ page, project }) => {
   const [a, b, c] = await project.seed(['Hello world / HELLO WORLD', 'hello other world', 'hello world']);
   await page.setViewportSize({ width: width!, height: height! }); await page.goto(project.url);

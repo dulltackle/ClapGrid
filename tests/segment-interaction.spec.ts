@@ -77,6 +77,7 @@ for (const entry of ['原位'] as const) test(`${entry}草稿在确认删除前�
     await page.getByRole('menuitem', { name: '删除本片段', exact: true }).click();
   };
   await open();
+  await expect(page.getByRole('alertdialog').getByRole('listitem')).toContainText('B 删除前保存');
   expect((await project.status()).snapshot.segments[1]!.text).toBe('B');
   await page.getByRole('alertdialog').getByRole('button', { name: '取消', exact: true }).click();
   await expect(input).toHaveValue('B 删除前保存');

@@ -11,6 +11,30 @@ async function openDelete(page: Page, id: string) {
 }
 const dialog = (page: Page) => page.getByRole('alertdialog', { name: '删除口播片段', exact: true });
 
+test('窄屏批量删除可逐条核对原序号和文案，滚动清单时保留操作按钮', async ({ page, project }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 360 });
+  const texts = ['清晨，第一班电车驶进站台。', '', '很长的文案'.repeat(60), ...Array.from({ length: 12 }, (_, i) => `第 ${i + 4} 句`)];
+  await project.seed(texts);
+  await page.goto(project.url);
+  await page.locator('.ag-header input[type="checkbox"]').check();
+  await page.getByRole('button', { name: '删除已勾选', exact: true }).click();
+  const list = dialog(page).getByRole('list', { name: '待删除片段' });
+  const items = list.getByRole('listitem');
+  await expect(items).toHaveCount(texts.length);
+  await expect(items.nth(1)).toContainText('空白文案');
+  await expect(dialog(page).getByRole('button', { name: '取消' })).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('delete-list.png') });
+  await page.keyboard.press('Shift+Tab');
+  await expect(list).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(items.last()).toBeInViewport({ ratio: 1 });
+  expect(await list.evaluate(node => node.scrollWidth)).toBe(await list.evaluate(node => node.clientWidth));
+  for (const button of await dialog(page).getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await project.status()).snapshot.segments.map(segment => segment.text)).toEqual(texts);
+});
+
 for (const width of [1600, 420]) test(`行菜单固定选择范围，删除确认键盘取消与明确提交 ${width}`, async ({ page, project }) => {
   await page.setViewportSize({ width, height: 800 });
   const [a, b, c] = await project.seed(['A', 'B', 'C']); await page.goto(project.url);
@@ -82,6 +106,7 @@ test('删除提交固定旧快照，勾选断线与外部修改删除不扩大�
   await project.modify({ changes: [{ kind: 'edit', expected: original[0]!, text: '外部 A' }, { kind: 'delete', expected: original[1]! }] });
   await expect(page.locator(`[row-id="${a}"] .text-summary`)).toHaveText('外部 A'); await expect(page.locator(`[row-id="${b}"]`)).toHaveCount(0);
   await expect(dialog(page)).toContainText('2 个口播片段');
+  await expect(dialog(page).getByRole('listitem')).toHaveText(['1A', '2B']);
   const request = page.waitForRequest(r => r.url().endsWith('/api/segments/modify'));
   await dialog(page).getByRole('button', { name: '删除', exact: true }).click();
   expect((await request).postDataJSON().changes.map((change: { expected: unknown }) => change.expected)).toEqual(original.slice(0, 2));
