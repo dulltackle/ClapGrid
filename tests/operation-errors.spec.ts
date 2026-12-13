@@ -25,6 +25,7 @@ test('配音、声音设置、视频关联、预览与音频错误独立于草�
   await row.getByRole('button', { name: /片段 1 画面素材/ }).click();
   await page.getByRole('button', { name: '播放原件 实际素材.mp4', exact: true }).click();
   await expect(problems).toContainText('原件预览不可用'); await expect(state).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: '视频原件' }).getByRole('alert')).toContainText('原件预览不可用');
   await page.getByRole('button', { name: '关闭预览', exact: true }).click();
   await expect(refresh).toBeDisabled();
   await page.getByRole('button', { name: '关闭素材面板', exact: true }).click();

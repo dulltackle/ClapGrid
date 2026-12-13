@@ -20,8 +20,8 @@ export function DetailPanel({ title, label, description, className, onClose, res
       event.preventDefault();
       restorePanelFocus(restoreFocus, restoreWithinLayer);
     }}>
-      <DialogTitle className="m-0 text-lg font-semibold">{title}</DialogTitle>
-      {description && <DialogDescription className="m-0 text-xs text-muted-foreground">{description}</DialogDescription>}
+      <DialogTitle className="m-0 shrink-0 text-lg font-semibold">{title}</DialogTitle>
+      {description && <DialogDescription className="-mt-1 text-sm leading-5 text-muted-foreground">{description}</DialogDescription>}
       {children}
     </DialogContent>
   </Dialog>;

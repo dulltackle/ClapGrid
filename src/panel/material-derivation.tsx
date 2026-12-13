@@ -9,8 +9,8 @@ export function MaterialDerivationDetails({ derivation, assets, onOpen }: {
   onOpen: (assetId: string, trigger: HTMLButtonElement) => void;
 }) {
   return <details className="min-w-0 text-xs text-muted-foreground">
-    <summary className="w-fit cursor-pointer rounded border border-solid border-input bg-muted px-2 py-0.5 text-foreground">{methodLabels[derivation.method]}</summary>
-    <dl className="my-2 space-y-1 [overflow-wrap:anywhere] [&_dd]:m-0">
+    <summary className="flex-none w-fit cursor-pointer rounded-md bg-row-selected px-2 py-1.5 font-medium text-primary hover:underline">{methodLabels[derivation.method]}</summary>
+    <dl className="my-2 space-y-1 [overflow-wrap:anywhere] [&_dt]:text-foreground [&_dd]:m-0">
       <dt className="font-medium">执行方与模型</dt>
       <dd>{derivation.executor} · {derivation.model}</dd>
       <dt className="font-medium">记录时间</dt>
@@ -23,7 +23,7 @@ export function MaterialDerivationDetails({ derivation, assets, onOpen }: {
         {derivation.inputs.map((id, index) => {
           const asset = assets.find(item => item.id === id);
           return asset
-            ? <Button key={index} variant="ghost" size="xs" className="h-auto max-w-full justify-start whitespace-normal px-1 text-left text-primary" aria-label={`查看输入素材 ${asset.name}`} onClick={event => onOpen(id, event.currentTarget)}>{asset.name}</Button>
+            ? <Button key={index} variant="ghost" size="xs" className="h-auto min-h-8 max-w-full justify-start whitespace-normal px-1 text-left text-primary" aria-label={`查看输入素材 ${asset.name}`} onClick={event => onOpen(id, event.currentTarget)}>{asset.name}</Button>
             : <span key={index}>素材不可用（{id}）</span>;
         })}
       </dd>

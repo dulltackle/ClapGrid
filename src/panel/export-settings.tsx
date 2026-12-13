@@ -54,13 +54,18 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
     if (!owns || await editing.cancel('settings')) onClose();
   };
   const disabled = mode !== 'editing';
+  const editReason = status.taskLocked ? '制作任务完成后可编辑'
+    : status.modification?.owner === 'codex' ? 'Codex 正在修改项目'
+    : activity.busy || activity.editing || status.modification ? '请先结束当前编辑' : '';
   const settings = owns ? draft : status.snapshot.exportSettings;
   const issues = details?.issues ?? [];
   return <Dialog open onOpenChange={open => { if (!open) void close(); }}>
     <DialogContent className="w-[560px] gap-3 [overflow-wrap:anywhere] [&>*]:shrink-0" onCloseAutoFocus={event => { event.preventDefault(); restoreFocus(); }}>
-    <DialogTitle className="m-0 text-lg font-semibold">全片导出设置</DialogTitle>
-    <p className="m-0 font-medium text-primary">适用于全片 · 16:9 · 1920×1080 · MP4</p>
-    <DialogDescription className="m-0 text-xs text-muted-foreground">修改设置不会生成配音或更改已有成片，下一次导出采用当前设置。</DialogDescription>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <DialogTitle className="text-lg font-semibold">全片导出设置</DialogTitle>
+      <span className="rounded-md bg-row-selected px-2 py-1 text-xs font-medium text-primary">MP4 · 1920 × 1080 · 16:9</span>
+    </div>
+    <DialogDescription className="text-sm text-muted-foreground">下一次导出采用当前设置。修改设置不会生成配音或更改已有成片。</DialogDescription>
     <div className="grid grid-cols-2 gap-3 max-[360px]:grid-cols-1">
       <label className="flex min-w-0 flex-col gap-1">编码<NativeSelect aria-label="导出编码" disabled={disabled} value={settings.codec} onChange={event => { void save({ ...draft, codec: event.target.value as ExportSettings['codec'] }); }}>
         <option value="libx264">H.264（默认）</option><option value="mpeg4">MPEG-4 Part 2</option>
@@ -78,13 +83,14 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
           if (file) void saveMusic(file);
         }} />
       </label>
-      {music && <Button variant="outline" size="sm" disabled={disabled} onClick={() => { void saveMusic(null); }}>移除背景乐</Button>}
+      {music && <Button variant="outline" className="text-destructive hover:bg-error-surface hover:text-destructive" size="sm" disabled={disabled} onClick={() => { void saveMusic(null); }}>移除背景乐</Button>}
     </div>
-    <p className={status.snapshot.projectStyle ? 'text-muted-foreground' : 'text-warning'}>{status.snapshot.projectStyle ? `项目风格 ${status.snapshot.projectStyle.id} · ${status.snapshot.projectStyle.version}` : '未设置项目风格，暂不能导出'}</p>
+    <p className={status.snapshot.projectStyle ? 'text-muted-foreground' : 'rounded-md bg-warning-surface px-3 py-2 text-warning'}>{status.snapshot.projectStyle ? `项目风格 ${status.snapshot.projectStyle.id} · ${status.snapshot.projectStyle.version}` : '未设置项目风格，暂不能导出'}</p>
     {!!issues.length && <ul className="m-0 list-disc rounded-md bg-warning-surface py-2 pr-2 pl-6 text-warning" aria-label="导出设置待解决项">{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
     <div className="flex flex-wrap items-center justify-end gap-2 border-t border-input pt-3">
-      <p className="mr-auto text-xs text-muted-foreground" role="status">{message}</p>
-      {mode === 'view' && <Button disabled={activity.busy || activity.editing || status.taskLocked || !!status.modification} onClick={() => { void edit(); }}>编辑设置</Button>}
+      {mode === 'view' && editReason && <p className="basis-full text-xs text-warning">{editReason}</p>}
+      <p className={`mr-auto text-xs ${message === '已保存' ? 'text-ok' : message.includes('失败') || message.includes('断开') ? 'text-destructive' : 'text-muted-foreground'}`} role="status">{message}</p>
+      {mode === 'view' && <Button disabled={!!editReason} onClick={() => { void edit(); }}>编辑设置</Button>}
       <Button variant="outline" disabled={mode === 'saving'} onClick={() => { void close(); }}>关闭设置</Button>
     </div>
     </DialogContent>
