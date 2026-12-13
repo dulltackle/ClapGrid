@@ -46,7 +46,7 @@ export function segmentNavigation({ grid, editing, focus, clearSearch, inline, f
           ended = true; pending = undefined;
           origin?.cancel(); return;
         }
-        if (destination.clearSearch) { clearSearch(); grid()?.setFilterModel(null); }
+        if (destination.clearSearch) clearSearch();
         const row = grid()?.getRowNode(destination.id);
         if (row?.rowIndex == null) { cancel(); failed(new Error('口播片段已删除，请选择其他片段。')); return; }
         if (!destination.preventScroll) {

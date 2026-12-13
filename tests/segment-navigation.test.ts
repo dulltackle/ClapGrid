@@ -9,7 +9,8 @@ function fixture() {
   let busy = false;
   const listeners = new Set<() => void>();
   const row = { rowIndex: 3, setSelected: vi.fn() };
-  const grid = { getRowNode: vi.fn(() => row), ensureColumnVisible: vi.fn(), ensureIndexVisible: vi.fn(), setFilterModel: vi.fn(), startEditingCell: vi.fn() };
+  const grid = { getRowNode: vi.fn(() => row), ensureColumnVisible: vi.fn(), ensureIndexVisible: vi.fn(), startEditingCell: vi.fn() };
+  const clearSearch = vi.fn();
   const inline = vi.fn(async (_id: string, _intent: { valid: () => boolean }) => {});
   const acceptGridUpdate = vi.fn((apply: () => void) => apply());
   const cancel = vi.fn(async () => true);
@@ -17,9 +18,9 @@ function fixture() {
     grid: () => grid as unknown as GridApi<Segment>,
     editing: { getState: () => ({ busy, editing: false, owner: null }), subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, cancel },
     focus: { intent: () => { const version = epoch; return { valid: () => epoch === version }; }, acceptGridUpdate, close: (_origin, apply) => apply(), captureSegment: () => origin() },
-    clearSearch: vi.fn(), inline, failed: vi.fn(),
+    clearSearch, inline, failed: vi.fn(),
   });
-  return { navigation, grid, row, inline, acceptGridUpdate, cancel,
+  return { navigation, grid, row, inline, acceptGridUpdate, cancel, clearSearch,
     interact: () => { epoch++; }, busy: (value: boolean) => { busy = value; listeners.forEach(listener => listener()); } };
 }
 function origin() { return Object.assign(vi.fn(), { cancel: vi.fn() }) as FocusReturn; }
@@ -73,7 +74,8 @@ test('等待行内保存结束时，后发导航接管同一序列', async () =>
 test('普通新增清除查找后定位并开始原位文案编辑', async () => {
   const f = fixture();
   await f.navigation.request().arrive(() => {}, { id: 'new', mode: 'inline', clearSearch: true });
-  expect(f.grid.setFilterModel).toHaveBeenCalledWith(null);
+  expect(f.clearSearch).toHaveBeenCalledOnce();
+  expect(f.clearSearch).toHaveBeenCalledBefore(f.grid.getRowNode);
   expect(f.grid.ensureIndexVisible).toHaveBeenCalledWith(3, 'middle');
   expect(f.row.setSelected).not.toHaveBeenCalled();
   expect(f.inline.mock.calls[0]![0]).toBe('new');
