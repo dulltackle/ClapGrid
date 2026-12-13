@@ -202,13 +202,17 @@ test('配音更多操作设置开口前停顿，锁定时禁用且试听仍播�
   await expect(seconds).toBeFocused();
   await page.keyboard.type('1.5');
   await expect(seconds).toHaveValue('1.5');
+  await page.setViewportSize({ width: 320, height: 260 });
   for (const invalid of ['-0.01', '5.01', '1.000', '1.001', '0.30000000000000001']) {
     await seconds.fill(invalid);
     await dialog.getByRole('button', { name: '保存' }).click();
     await expect(dialog.getByRole('alert')).toContainText('最多两位小数');
+    await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await expect(seconds).toBeInViewport({ ratio: 1 });
     await expect(seconds).toBeFocused();
     expect((await project.status()).snapshot.segments[0]?.pause).toBe(0);
   }
+  await page.setViewportSize({ width: 420, height: 360 });
   await seconds.fill('1.31');
   await seconds.press('Enter');
   await expect(dialog).toHaveCount(0);

@@ -866,14 +866,14 @@ export function App() {
       </AlertDialogContent>
     </AlertDialog>
     {audioHistory && <AudioHistoryPanel segmentId={audioHistory} order={historySegment?.order} speech={speech} retry={trigger => requestSpeech(audioHistory, trigger)} retryReason={historySegment ? actionsFor(historySegment).generate.reason : '片段已删除'} onClose={() => focusReturns.close(returnFocus.current.history, () => setAudioHistory(null))} restoreFocus={returnFocus.current.history} />}
-    {pauseEditor && <DetailPanel title="开口前停顿" className="w-[400px]" description={`片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} closeDisabled={segmentEditingBusy} onClose={closePause} restoreFocus={returnFocus.current.pause}
+    {pauseEditor && <DetailPanel title="开口前停顿" className="w-[400px]" description={pauseEditor.error ? undefined : `片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} closeDisabled={segmentEditingBusy} onClose={closePause} restoreFocus={returnFocus.current.pause}
       footer={<>
         <Button variant="outline" disabled={segmentEditingBusy} onClick={closePause}>取消</Button>
         <Button type="submit" form="pause-form" disabled={disabled}>保存</Button>
       </>}>
-      <form id="pause-form" className="flex flex-col gap-2" onSubmit={event => { event.preventDefault(); savePause(); }}>
+      {pauseEditor.error && <p id="pause-error" role="alert" className="m-0 text-sm leading-5 text-destructive">{pauseEditor.error}</p>}
+      <form id="pause-form" onSubmit={event => { event.preventDefault(); savePause(); }}>
         <label className="flex flex-col gap-1">停顿秒数<Input ref={pauseInput} autoFocus onFocus={event => event.currentTarget.select()} inputMode="decimal" value={pauseEditor.value} disabled={disabled} aria-invalid={!!pauseEditor.error} aria-describedby={pauseEditor.error ? 'pause-error' : undefined} onChange={event => setPauseEditor({ ...pauseEditor, value: event.target.value, error: undefined })} /></label>
-        {pauseEditor.error && <p id="pause-error" role="alert" className="m-0 text-xs text-destructive">{pauseEditor.error}</p>}
       </form>
     </DetailPanel>}
     {assetRename && <DetailPanel title="重命名素材" className="w-[440px]" restoreWithinLayer closeDisabled={editState.busy} onClose={cancelAssetRename} restoreFocus={returnFocus.current.video}
