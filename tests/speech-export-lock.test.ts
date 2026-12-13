@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createBusinessMcp } from '../src/mcp/server.js';
-import { queryVisualContext, connectTable, importVideo, modifyBatch, queryExports, querySpeech, queryStatus, submitExport, submitSpeech, submitSpeechBatch } from '../src/shared/client.js';
+import { codexClient, panelClient, queryVisualContext, connectTable, modifyBatch, queryExports, querySpeech, queryStatus } from '../src/shared/client.js';
 
 type Resources = Pick<ResourceFixtures, 'createDirectory' | 'execBytes' | 'openConnection' | 'startService'> & Pick<TestContext, 'onTestFinished' | 'task'>;
 
@@ -67,16 +67,16 @@ for (const outcome of ['成功', '明确失败', '中断'] as const) test(`可�
 
   await modifyBatch(service.url, { changes: [{ kind: 'add', text: '配音任务锁验证' }] });
   const segment = (await queryStatus(service.url)).snapshot.segments[0]!;
-  const { asset } = await importVideo(service.url, video);
+  const { asset } = await codexClient(service.url).importVideo(video);
   await modifyBatch(service.url, { changes: [{ kind: 'video', expected: segment, assetId: asset.id, start: 0 }] });
   await selectTestStyle(service.url);
-  await submitSpeech(service.url, { requestId: randomUUID(), segmentId: segment.id });
+  await panelClient(service.url).submitSpeech({ requestId: randomUUID(), segmentId: segment.id });
   await vi.waitFor(async () => { const value = await (() => querySpeech(service.url))(); assert.ok((value => !value.locked)(value), JSON.stringify(value)); return value; }, { timeout: 60000, interval: 20 });
   for (const segment of (await queryStatus(service.url)).snapshot.segments) {
     const context = await queryVisualContext(service.url, segment.id);
     await modifyBatch(service.url, { changes: [{ kind: 'composition', expected: context.segment, plan: { duration: context.duration, layers: [{ assetId: asset.id, role: 'background', from: 0, to: context.duration, start: 0, x: 0, y: 0, width: 1, height: 1, z: 0 }] } }] });
   }
-  const baseline = await submitExport(service.url);
+  const baseline = await panelClient(service.url).submitExport();
   const complete = await vi.waitFor(async () => { const value = await (() => queryExports(service.url))(); assert.ok((value => !value.locked)(value), JSON.stringify(value)); return value; }, { timeout: 60000, interval: 20 });
   assert.equal(complete.tasks.find(task => task.id === baseline.id)!.state, 'succeeded', JSON.stringify(complete));
   const files = readdirSync(join(projectDirectory, 'exports'));
@@ -84,7 +84,7 @@ for (const outcome of ['成功', '明确失败', '中断'] as const) test(`可�
   hold = true;
   // 只暂停外部时钟调度；真实 HTTP/MCP 可以在纯 accepted 状态下完成请求。
   resumeImmediate = pauseImmediate();
-  const task = await submitSpeech(service.url, { requestId: randomUUID(), segmentId: segment.id });
+  const task = await panelClient(service.url).submitSpeech({ requestId: randomUUID(), segmentId: segment.id });
   assert.equal(task.state, 'accepted');
   for (const phase of ['accepted', 'running'] as const) {
     if (phase === 'running') {
@@ -94,7 +94,7 @@ for (const outcome of ['成功', '明确失败', '中断'] as const) test(`可�
     const start = Date.now();
     for (const reopen of [false, true]) {
       if (reopen) { await table.close(); table = await openConnection(() => connectTable(service.url)); }
-      await assert.rejects(submitExport(service.url), /配音任务尚未结束/);
+      await assert.rejects(panelClient(service.url).submitExport(), /配音任务尚未结束/);
       const rejected = await client.callTool({ name: 'clapgrid_submit_export', arguments: {} });
       assert.equal(rejected.isError, true); assert.match(JSON.stringify(rejected.content), /配音任务尚未结束/);
       assert.deepEqual(await queryExports(service.url), complete);
@@ -122,7 +122,7 @@ for (const outcome of ['成功', '明确失败', '中断'] as const) test(`可�
   assert.deepEqual(await queryExports(service.url), complete, '配音结束不会自动导出');
   const current = (await queryStatus(service.url)).snapshot.segments[0]!;
   await modifyBatch(service.url, { changes: [{ kind: 'edit', expected: current, text: '修改文案后必须重新校验配音' }] });
-  const next = await submitExport(service.url);
+  const next = await panelClient(service.url).submitExport();
   const result = await vi.waitFor(async () => { const value = await (() => queryExports(service.url))(); assert.ok((value => !value.locked)(value), JSON.stringify(value)); return value; }, { timeout: 60000, interval: 20 });
   const rejected = result.tasks.find(item => item.id === next.id)!;
   assert.equal(rejected.state, 'failed');
@@ -154,15 +154,15 @@ test('批量配音中尚未发送的 accepted 任务在表格重连后仍保留�
 
   await modifyBatch(service.url, { changes: [{ kind: 'add', text: '先执行的口播片段' }, { kind: 'add', text: '等待执行的口播片段' }] });
   const segments = (await queryStatus(service.url)).snapshot.segments;
-  const { asset } = await importVideo(service.url, video);
+  const { asset } = await codexClient(service.url).importVideo(video);
   await modifyBatch(service.url, { changes: segments.map(expected => ({ kind: 'video' as const, expected, assetId: asset.id, start: 0 })) });
   await selectTestStyle(service.url);
-  await submitSpeechBatch(service.url, { requestId: randomUUID(), mode: 'generate', scope: { kind: 'all' } });
+  await panelClient(service.url).submitSpeechBatch({ requestId: randomUUID(), mode: 'generate', scope: { kind: 'all' } });
   await vi.waitFor(async () => { const value = await (() => querySpeech(service.url))(); assert.ok((value => !value.locked)(value), JSON.stringify(value)); return value; }, { timeout: 60000, interval: 20 });
   // 保留有效旧配音，制造可显式重试的最新失败任务，不以缺少配音作为拒绝原因。
   mode = 'fail';
   for (const segment of segments) {
-    await submitSpeech(service.url, { requestId: randomUUID(), segmentId: segment.id });
+    await panelClient(service.url).submitSpeech({ requestId: randomUUID(), segmentId: segment.id });
     const status = await vi.waitFor(async () => { const value = await (() => querySpeech(service.url))(); assert.ok((value => !value.locked)(value), JSON.stringify(value)); return value; }, { timeout: 60000, interval: 20 });
     assert.equal(status.tasks.at(-1)!.state, 'failed');
   }
@@ -170,13 +170,13 @@ test('批量配音中尚未发送的 accepted 任务在表格重连后仍保留�
     const context = await queryVisualContext(service.url, segment.id);
     await modifyBatch(service.url, { changes: [{ kind: 'composition', expected: context.segment, plan: { duration: context.duration, layers: [{ assetId: asset.id, role: 'background', from: 0, to: context.duration, start: 0, x: 0, y: 0, width: 1, height: 1, z: 0 }] } }] });
   }
-  const baseline = await submitExport(service.url);
+  const baseline = await panelClient(service.url).submitExport();
   const exports = await vi.waitFor(async () => { const value = await (() => queryExports(service.url))(); assert.ok((value => !value.locked)(value), JSON.stringify(value)); return value; }, { timeout: 60000, interval: 20 });
   assert.equal(exports.tasks.find(task => task.id === baseline.id)!.state, 'succeeded');
   const files = readdirSync(join(projectDirectory, 'exports'));
   const original = await queryStatus(service.url);
   mode = 'hold';
-  const batch = await submitSpeechBatch(service.url, { requestId: randomUUID(), mode: 'retry', scope: { kind: 'failed_project' } });
+  const batch = await panelClient(service.url).submitSpeechBatch({ requestId: randomUUID(), mode: 'retry', scope: { kind: 'failed_project' } });
   const ids = batch.results.map(item => item.taskId!);
   assert.equal(ids.length, 2);
   await speechState(() => querySpeech(service.url), ids[0]!, 'running');
@@ -185,7 +185,7 @@ test('批量配音中尚未发送的 accepted 任务在表格重连后仍保留�
     if (reopen) { await table.close(); table = await openConnection(() => connectTable(service.url)); }
     const before = await querySpeech(service.url);
     assert.deepEqual(ids.map(id => before.tasks.find(task => task.id === id)!.state), ['running', 'accepted']);
-    await assert.rejects(submitExport(service.url), /配音任务尚未结束/);
+    await assert.rejects(panelClient(service.url).submitExport(), /配音任务尚未结束/);
     const rejected = await client.callTool({ name: 'clapgrid_submit_export', arguments: {} });
     assert.equal(rejected.isError, true); assert.match(JSON.stringify(rejected.content), /配音任务尚未结束/);
     assert.deepEqual(await queryExports(service.url), exports);

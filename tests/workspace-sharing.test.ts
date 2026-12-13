@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { startService } from '../src/service/server.js';
 import { createBusinessMcp } from '../src/mcp/server.js';
-import { beginEdit, queryStatus, querySpeech, submitSpeech, connectTable } from '../src/shared/client.js';
+import { panelClient, beginEdit, queryStatus, querySpeech, connectTable } from '../src/shared/client.js';
 import type { ServiceStatus, SpeechTask, SpeechStatus } from '../src/shared/contracts.js';
 import { serviceProcess, waitForServiceExit } from './helpers/service-exit.js';
 
@@ -77,17 +77,22 @@ test('绑定入口两端共享修改权、任务和去重，另一个工作空�
   const tool = async (i: number, name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args, _meta: { threadId: threads[i]! } });
   assert.notEqual((await tool(0, 'clapgrid_modify', { changes: [{ kind: 'add', text: '第一个工作空间' }] })).isError, true);
   const edit = await beginEdit(a!.url);
+  const expected = edit.status.snapshot.exportSettings;
+  const change = { expected, settings: { ...expected, fps: 25 } } as const;
   try {
     await assert.rejects(beginEdit(b!.url), /修改|编辑|占用/);
+    await assert.rejects(panelClient(b!.url).saveExportSettings(change, edit.token), /修改权/);
     assert.equal((await tool(1, 'clapgrid_modify', { changes: [{ kind: 'add', text: '不得覆盖' }] })).isError, true);
     assert.notEqual((await tool(2, 'clapgrid_modify', { changes: [{ kind: 'add', text: '第二个工作空间' }] })).isError, true);
   } finally { await edit.close(); }
+  await assert.rejects(panelClient(a!.url).saveExportSettings(change, edit.token), /修改权/);
   const firstStatus = await queryStatus(b!.url); const secondStatus = await queryStatus(c!.url);
+  assert.deepEqual(firstStatus.snapshot.exportSettings, expected);
   assert.deepEqual(firstStatus.snapshot.segments.map(segment => segment.text), ['第一个工作空间']);
   assert.deepEqual(secondStatus.snapshot.segments.map(segment => segment.text), ['第二个工作空间']);
   const request = { requestId: randomUUID(), segmentId: firstStatus.snapshot.segments[0]!.id };
   const table = await connectTable(a!.url);
-  const task = await submitSpeech(a!.url, request);
+  const task = await panelClient(a!.url).submitSpeech(request);
   await table.close(); await client.close(); client = await newClient();
   const reopened = await open(1);
   assert.equal(reopened.instanceId, a!.instanceId); assert.equal(reopened.taskLocked, true);

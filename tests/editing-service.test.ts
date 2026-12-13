@@ -3,7 +3,7 @@ import { expect } from 'vitest';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beginEdit, modifyBatch, modifyUserBatch, queryStatus, saveExportSettings, saveSegment } from '../src/shared/client.js';
+import { panelClient, beginEdit, modifyBatch, modifyUserBatch, queryStatus, saveSegment } from '../src/shared/client.js';
 
 type Resources = Pick<ResourceFixtures, 'createDirectory' | 'openConnection' | 'startService'>;
 
@@ -55,10 +55,10 @@ test('口播片段与导出设置在同一次用户修改会话中连续保存�
   const id = edit.status.snapshot.segments[0]!.id;
   await saveSegment(service.url, { id, text: '第一次保存' }, edit.token);
   const settings = edit.status.snapshot.exportSettings;
-  const saved = await saveExportSettings(service.url, { expected: settings, settings: { ...settings, fps: 25 } }, edit.token);
+  const saved = await panelClient(service.url).saveExportSettings({ expected: settings, settings: { ...settings, fps: 25 } }, edit.token);
   expect(saved.status.modification).toEqual({ owner: 'user' });
   await saveSegment(service.url, { id, text: '第二次保存' }, edit.token);
-  await saveExportSettings(service.url, { expected: saved.settings, settings: { ...saved.settings, fps: 60 } }, edit.token);
+  await panelClient(service.url).saveExportSettings({ expected: saved.settings, settings: { ...saved.settings, fps: 60 } }, edit.token);
   await expect(modifyBatch(service.url, { changes: [{ kind: 'add', text: '不得抢占' }] })).rejects.toThrow();
   await edit.close();
   await modifyBatch(service.url, { changes: [{ kind: 'add', text: 'Codex接续' }] });

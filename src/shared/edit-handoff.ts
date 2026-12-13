@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const HANDOFF_MS = 16_000;
+
 const draft = z.object({ id: z.uuid(), segmentId: z.uuid(), order: z.number().int().positive() }).strict();
 export const textHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const handoffMessageSchema = z.discriminatedUnion('kind', [

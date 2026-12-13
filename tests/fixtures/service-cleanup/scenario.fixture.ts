@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { Server } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { startService } from '../../../src/service/server.js';
-import { queryStatus, modifyBatch, submitSpeech } from '../../../src/shared/client.js';
+import { panelClient, queryStatus, modifyBatch } from '../../../src/shared/client.js';
 const { processIdentity, ownerAlive } = await import(new URL('../../helpers/product-process.mjs', import.meta.url).href);
 const root = process.env.CLAPGRID_CLEANUP_ROOT!;
 const mode = process.env.CLAPGRID_CLEANUP_FAULT!;
@@ -54,7 +54,7 @@ test(`真实服务异常清理 ${mode}`, async t => {
   await modifyBatch(service.url, { changes: [{ kind: 'add', text: '收尾前数据' }] });
   if (mode === 'http-stall') {
     const segment = (await queryStatus(service.url)).snapshot.segments[0]!;
-    await submitSpeech(service.url, { requestId: randomUUID(), segmentId: segment.id });
+    await panelClient(service.url).submitSpeech({ requestId: randomUUID(), segmentId: segment.id });
     await speechStarted;
   }
   const child = guardianOwner();

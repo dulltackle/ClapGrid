@@ -2,7 +2,7 @@ import { ListBulletIcon } from '@radix-ui/react-icons';
 import { Button } from '@/components/ui/index.js';
 import { panelServiceUrl } from './service-url.js';
 import { useEffect, useState } from 'react';
-import { cancelExport, queryExports, queryStatus, submitExport } from '../shared/client.js';
+import { panelClient, cancelExport, queryExports, queryStatus } from '../shared/client.js';
 import type { ExportTask, ExportTasksStatus, ServiceStatus, Segment, SpeechStatus, SpeechTask } from '../shared/contracts.js';
 
 export function useExportTasks(onStatus: (status: ServiceStatus) => void) {
@@ -23,7 +23,7 @@ export function useExportTasks(onStatus: (status: ServiceStatus) => void) {
     setBusy(true); setOperationError('');
     try {
       if (taskId) await cancelExport(panelServiceUrl(), taskId);
-      else await submitExport(panelServiceUrl());
+      else await panelClient(panelServiceUrl()).submitExport();
       setExports(await queryExports(panelServiceUrl()));
       setConnectionError('');
       onStatus(await queryStatus(panelServiceUrl()));
