@@ -21,7 +21,11 @@ import { TaskDetails, taskProgress, isTaskProblem, latestPreviewTask, useExportT
 import { ExportSettingsPanel } from './export-settings.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
-import { AllCommunityModule, SELECTION_COLUMN_ID, themeQuartz, type ColDef, type GridApi } from 'ag-grid-community';
+import {
+  CellStyleModule, ClientSideRowModelApiModule, ColumnApiModule, LocaleModule, RowApiModule,
+  RowAutoHeightModule, RowSelectionModule, RowStyleModule, ScrollApiModule,
+  SELECTION_COLUMN_ID, themeQuartz, type ColDef, type GridApi,
+} from 'ag-grid-community';
 import { AgGridProvider, AgGridReact } from 'ag-grid-react';
 import { queryStatus, querySpeech, submitSpeech, setVoice, importMaterial, renameMaterial, queryVisualPreviews, beginEdit, connectTable, modifyUserBatch, type TableSession } from '../shared/client.js';
 import { MaterialDerivationDetails } from './material-derivation.js';
@@ -37,6 +41,12 @@ import { TextEditor } from './text-editor.js';
 import './style.css';
 import { useSegmentDrag } from './segment-drag.js';
 import { panelCompatibility, panelNeedsRefresh, panelRestoreKey, readPanelRestore, restoredSelection, useMediaBusy, usePanelActivity, writePanelRestore } from './panel-update.js';
+
+// 文案编辑、查找高亮和拖动排序由面板处理，不需要表格的编辑器、筛选器和行拖动模块。
+const gridModules = [
+  ClientSideRowModelApiModule, ColumnApiModule, RowApiModule, ScrollApiModule,
+  RowSelectionModule, RowAutoHeightModule, CellStyleModule, RowStyleModule, LocaleModule,
+];
 
 // 页面与表格共享语义变量；固定亮色，不跟随宿主主题。
 const segmentRowHeight = 50;
@@ -251,7 +261,7 @@ export function App() {
   };
   const locate = (needle: string, direction: -1 | 1, restart = false) => {
     const api = grid.current;
-    if (!api || api.getEditingCells().length) return;
+    if (!api) return;
     const rows: { id: string; index: number }[] = [];
     api.forEachNodeAfterFilterAndSort(node => {
       if (node.data && node.rowIndex != null && textMatches(node.data.text, needle).length) rows.push({ id: node.data.id, index: node.rowIndex });
@@ -265,7 +275,7 @@ export function App() {
     if (target) {
       searchAnchor.current = target.index;
       requestAnimationFrame(() => {
-        if (visit !== searchNavigation.current || api.isDestroyed() || api.getEditingCells().length) return;
+        if (visit !== searchNavigation.current || api.isDestroyed()) return;
         const node = api.getRowNode(target.id);
         if (node?.rowIndex == null) return;
         api.ensureIndexVisible(node.rowIndex, 'top');
@@ -950,11 +960,11 @@ export function App() {
       const target = event.target as HTMLElement;
       if (target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"], .ag-popup-editor') || editing.getState().editing) return;
       event.preventDefault();
-    }}>{drag.indicator}<AgGridProvider modules={[AllCommunityModule]}><AgGridReact
+    }}>{drag.indicator}<AgGridProvider modules={gridModules}><AgGridReact
       animateRows={false}
       // AG Grid 为覆盖式滚动条绘制 16px，预留这段宽度，避免遮住行末预览。
       scrollbarWidth={reserveScrollbarSpace ? undefined : 16} alwaysShowVerticalScroll
-      readOnlyEdit suppressClickEdit popupParent={document.body}
+      popupParent={document.body}
       selectionColumnDef={{ headerName: '', width: 36, headerClass: 'segment-check-header', cellClass: 'segment-check' }}
       rowSelection={{ mode: 'multiRow', selectAll: 'all', enableClickSelection: false, enableSelectionWithoutKeys: false }}
       localeText={rowSelectionLabels}
