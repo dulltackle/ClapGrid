@@ -33,7 +33,8 @@ test.each(['SIGTERM', 'SIGINT', 'expired', 'multiple'] as const)('验收空项�
     expect(new URL(record.serviceUrl).hostname).toBe('127.0.0.1');
     expect(existsSync(record.projectDirectory)).toBe(true);
     expect((await fetch(`${record.serviceUrl}/api/status`)).ok).toBe(true);
-    expect(output).toContain(join(runDirectory, 'acceptance.json'));
+    // 记录已落盘时，Playwright 可能还没把 worker 的就绪日志转发给父进程。
+    await expect.poll(() => output, { timeout: 15000 }).toContain(`验收就绪：${join(runDirectory, 'acceptance.json')}`);
     expect(Date.parse(record.expiresAt) - Date.parse(record.startedAt)).toBe(reason === 'expired' || reason === 'multiple' ? 1800 : 30 * 60000);
     if (reason === 'SIGTERM' || reason === 'SIGINT') process.kill(-record.pgid, reason);
     await expect.poll(async () => JSON.parse(await readFile(join(runDirectory, 'acceptance.json'), 'utf8')).stop, { timeout: 15000 }).toMatchObject({ ...(reason === 'expired' || reason === 'multiple' ? { reason: 'expired' } : { reason: 'signal', signal: reason }), cleanup: { projectRemoved: true, serviceClosed: true } });
