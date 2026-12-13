@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils.js"
 // 保留浏览器原生箭头、size、选项与键盘行为；主题沿用上游原生选择器模板。
 function NativeSelect({ className, ...props }: React.ComponentProps<"select">) {
   return <select data-slot="native-select" className={cn(
-    "h-9 w-full min-w-0 rounded-md border border-solid border-input bg-background text-foreground px-3 py-1 text-sm shadow-xs transition-colors motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50",
+    "h-9 w-full min-w-0 rounded-md border border-solid border-input bg-background text-foreground px-3 py-1 cursor-pointer text-sm shadow-xs transition-colors motion-reduce:transition-none enabled:hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100",
     "focus-visible:border-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20",
     className,
   )} {...props} />

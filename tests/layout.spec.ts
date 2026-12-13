@@ -111,6 +111,18 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 780, height: 579 
   });
 }
 
+test('极窄面板工具栏不越界，常用侧栏宽度优先留给文案', async ({ page, project }) => {
+  await project.seed(['清晨六点，面包店拉开了卷帘门。']);
+  await page.goto(project.url);
+  await expect(page.locator('header h1')).toBeVisible();
+  for (const [width, minTextWidth] of [[280, 54], [420, 120], [780, 320]] as const) {
+    await page.setViewportSize({ width, height: 540 });
+    for (const button of await page.locator('header').getByRole('button').all()) await inside(button, width, 540);
+    await expect.poll(() => page.locator('.text-summary').evaluate(node => node.clientWidth)).toBeGreaterThanOrEqual(minTextWidth);
+    await expect(page.locator('.ag-body-horizontal-scroll')).not.toBeVisible();
+  }
+});
+
 test('宽面板收窄后仍能读整句，配音和素材操作不遮挡文案', async ({ page, project }) => {
   const [id] = await project.seed(['清晨六点，面包店拉开了卷帘门。']);
   await page.goto(project.url);
@@ -357,6 +369,7 @@ for(const [width,height] of [[780,579],[541,579],[420,360]])test(`五类配音�
  const region=page.getByRole('region',{name:`片段 ${i+1} 配音`,exact:true});await region.scrollIntoViewIfNeeded();
  const button=region.getByRole('button',{name:label,exact:true});await expect(button).toBeVisible();
  await expect(region.getByRole('status')).toHaveCount(0);
+ expect(await region.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
  if(i===0) await expect(button).toHaveCSS('color', panelTheme.color.ok);
  if(i===1) {
    await expect(button).toHaveCSS('color', panelTheme.color.warning);

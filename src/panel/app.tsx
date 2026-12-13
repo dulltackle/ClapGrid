@@ -3,7 +3,7 @@ import { SegmentSpeechCell } from './segment-speech.js';
 import { PastePanel } from './paste-panel.js';
 import { Button, Input, NativeSelect, ContextMenu, ContextMenuTrigger, ContextMenuItem, AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from '@/components/ui/index.js';
 import {
-  ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClipboardIcon, Cross2Icon, CrossCircledIcon,
+  ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClipboardIcon, Cross2Icon, CrossCircledIcon,
   DotsHorizontalIcon, FileTextIcon, GearIcon, ListBulletIcon, MagnifyingGlassIcon, PlusIcon,
   SpeakerLoudIcon, TrashIcon, UploadIcon, VideoIcon,
 } from '@radix-ui/react-icons';
@@ -74,7 +74,8 @@ const panelLayout = () => {
   if (window.innerWidth < 320) return 'stacked';
   if (window.innerWidth < 400) return 'mini';
   if (window.innerWidth <= 480) return 'narrow';
-  return window.innerWidth <= 720 ? 'compact' : 'wide';
+  if (window.innerWidth <= 720) return 'compact';
+  return window.innerWidth < 900 ? 'medium' : 'wide';
 };
 const theme = themeQuartz.withParams({
   browserColorScheme: 'light',
@@ -146,8 +147,8 @@ function EmptyProject({ error, reason, onPaste }: {
       {error ? <p role="alert" className="text-destructive">暂时无法读取口播片段</p> : <>
         <span className="mb-1 flex size-12 items-center justify-center rounded-xl bg-row-selected text-primary [@media(max-height:420px)]:hidden"><FileTextIcon aria-hidden className="size-6" /></span>
         <p data-empty-project className="text-lg font-semibold">暂无口播片段</p>
-        <p className="text-sm text-muted-foreground">{reason || '可以逐句新增，也可以粘贴整篇文案，每行一个片段。'}</p>
-        <Button className="mt-2" variant="outline" disabled={!!reason} onClick={event => onPaste(event.currentTarget)}><ClipboardIcon aria-hidden />粘贴多行文案</Button>
+        <p className="text-sm text-muted-foreground">{reason || '可逐句新增，也可粘贴整篇文案，每个非空行创建一个片段。'}</p>
+        <Button variant="secondary" className="mt-2 bg-row-selected text-primary hover:bg-primary/15" disabled={!!reason} onClick={event => onPaste(event.currentTarget)}><ClipboardIcon aria-hidden />粘贴多行文案</Button>
       </>}
     </div>
   </div>;
@@ -156,9 +157,9 @@ function EmptyProject({ error, reason, onPaste }: {
 export function App() {
   const [reserveScrollbarSpace] = useState(verticalScrollbarTakesSpace);
   const layout = useSyncExternalStore(listenToPanelWidth, panelLayout);
-  const compact = layout !== 'wide';
+  const compact = layout !== 'wide' && layout !== 'medium';
   const narrow = layout === 'narrow' || layout === 'mini' || layout === 'stacked';
-  const speechWidth = { stacked: 36, mini: 72, narrow: 132, compact: 132, wide: 200 }[layout];
+  const speechWidth = { stacked: 36, mini: 72, narrow: 110, compact: 132, medium: 156, wide: 200 }[layout];
   const table = useRef<TableSession | null>(null);
   const [editing] = useState(() => projectEditing(draftId => {
     const tableId = table.current?.handoff ? table.current.tableId : undefined;
@@ -198,10 +199,9 @@ export function App() {
   const [serviceConnectionError, setServiceConnectionError] = useState<Error>();
   const [deletedDraftOpen, setDeletedDraftOpen] = useState(false);
   const [draftVisible, setDraftVisible] = useState(false);
-  const [videoEditor, setVideoEditor] = useState<{ segment: Segment; assetId: string } | null>(null);
+  const [videoEditor, setVideoEditor] = useState<{ segment: Segment; assetId: string; sourcePath: string } | null>(null);
   const [assetRename, setAssetRename] = useState<{ asset: VideoAsset; name: string } | null>(null);
   const [renameError, setRenameError] = useState('');
-  const [sourcePath, setSourcePath] = useState('');
   const [trayId, setTrayId] = useState<string | null>(null);
   const [visualPreviews, setVisualPreviews] = useState<ExportTask[]>([]);
   const [composedPreview, setComposedPreview] = useState<ExportTask | null>(null);
@@ -422,8 +422,7 @@ export function App() {
       setStatus(next); reportOperation('video');
       const segment = next.snapshot.segments.find(item => item.id === id);
       if (!segment) throw new Error('口播片段已删除');
-      setSourcePath('');
-      setVideoEditor({ segment, assetId: '' });
+      setVideoEditor({ segment, assetId: '', sourcePath: '' });
     }, disconnected, cause => {
       reportOperation('video', cause.message);
       if (requested.valid()) focusReturns.close(origin, origin);
@@ -440,8 +439,8 @@ export function App() {
       if (!videoEditor) return;
       let expected = videoEditor.segment;
       let assetId = videoEditor.assetId;
-      if (sourcePath.trim()) {
-        const imported = await panelClient(panelServiceUrl()).importMaterial(sourcePath.trim(), token, action.signal);
+      if (videoEditor.sourcePath.trim()) {
+        const imported = await panelClient(panelServiceUrl()).importMaterial(videoEditor.sourcePath.trim(), token, action.signal);
         action.apply(() => setStatus(imported.status));
         expected = imported.status.snapshot.segments.find(segment => segment.id === expected.id)!;
         assetId = imported.asset.id;
@@ -661,6 +660,7 @@ export function App() {
     return task?.state === 'failed' || task?.state === 'unknown' ? [{ task, segment }] : [];
   });
   const exportTasks = exports.exports?.tasks ?? [];
+  const previewSegment = composedPreview && segments.find(segment => segment.id === composedPreview.preview?.segmentId);
   const composedPreviewStatus = visualPreviews.find(task => task.id === composedPreview?.id);
   const latestPreviews = segments.map(segment => latestPreviewTask(visualPreviews, segment.id)).filter(task => task !== undefined);
   const exportProblems = [...exportTasks.slice(-1), ...latestPreviews].filter(isTaskProblem);
@@ -694,11 +694,12 @@ export function App() {
     assets: status?.snapshot.assets ?? [],
     connected: !serviceConnectionError,
     trayId, toggleTray: (id: string) => setTrayId(current => current === id ? null : id),
-    preview: (assetId: string, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); setPreview(assetId); },
+    preview: (assetId: string, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); reportOperation('preview'); setPreview(assetId); },
     rename: openAssetRename,
     associate: (id: string, trigger: HTMLElement) => { rememberOrigin(trigger, 'video'); void openVideoEditor(id); },
     unlink: (segment: Segment, index = 0) => { void segmentDetail.perform(savedTarget => { const expected = savedTarget(segment); const assetIds = segmentMaterials(expected).filter((_, i) => i !== index); return organize({ changes: [{ kind: 'materials', expected, assetIds }] }); }); },
   };
+  const availableAssets = videoEditor ? status?.snapshot.assets.filter(asset => !segmentMaterials(videoEditor.segment).includes(asset.id)) : undefined;
   const openRowMenu = (segment: Segment) => {
     const targets = segmentTargets(segments, grid.current?.getSelectedRows().map(item => item.id) ?? [], segment.id);
     menuRestore.current = true;
@@ -707,7 +708,7 @@ export function App() {
     setRowMenu({ anchor: structuredClone(segment), targets: structuredClone(targets), expectedIds: segments.map(item => item.id), origin });
   };
   const columns: ColDef<Segment>[] = [
-    { headerName: '序号', field: 'order', width: orderWidth, cellClass: 'px-1!', headerClass: 'px-1!', cellRenderer: SegmentOrderCell,
+    { headerName: '序号', field: 'order', width: orderWidth, cellClass: 'px-0!', headerClass: 'px-0! [&_.ag-header-cell-label]:justify-center!', cellRenderer: SegmentOrderCell,
       cellRendererParams: { suppressMouseEventHandling: cellControlMouse, actionsFor, drag, segmentEditingBusy: segmentEditingBusy || !!speechLock } },
     { headerName: '文案', field: 'text', flex: 1, minWidth: compact ? 54 : 116, autoHeight: true, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: compact ? 'px-1!' : 'px-2!',
       cellRenderer: SegmentScriptCell,
@@ -732,11 +733,11 @@ export function App() {
         generate: requestSpeech, listen: toggleAudio, suppressMouseEventHandling: cellControlMouse,
         editPause: (expected: Segment, trigger: HTMLElement) => { rememberOrigin(trigger, 'pause'); setPauseEditor({ expected, value: String(expected.pause) }); },
         history: (id: string, trigger: HTMLElement) => { rememberOrigin(trigger, 'history'); setAudioHistory(id); } } },
-    { headerName: narrow ? '素材' : '画面素材', colId: 'materials', width: narrow ? 46 : compact ? 66 : 128, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: compact ? 'px-1!' : 'px-2!', cellRenderer: SegmentMaterialsCell,
+    { headerName: narrow ? '素材' : '画面素材', colId: 'materials', width: narrow ? 46 : compact ? 66 : layout === 'medium' ? 112 : 128, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: compact ? 'px-1!' : 'px-2!', cellRenderer: SegmentMaterialsCell,
       cellRendererParams: { ...visualControls, actionsFor, segmentEditingBusy, suppressMouseEventHandling: cellControlMouse } },
-    { headerName: '预览', colId: 'preview', width: 40, pinned: 'right', lockPinned: true, cellClass: 'px-0!', headerClass: 'px-1!', headerComponent: SegmentPreviewHeader, cellRenderer: SegmentPreviewCell,
-      cellRendererParams: { previews: visualPreviews, connected: !serviceConnectionError, suppressMouseEventHandling: cellControlMouse,
-        play: (task: ExportTask, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); setComposedPreview(task); } } },
+    { headerName: '预览', colId: 'preview', width: layout === 'wide' ? 88 : narrow ? 36 : 40, pinned: 'right', lockPinned: true, cellClass: 'px-0!', headerClass: 'px-1!', headerComponent: SegmentPreviewHeader, cellRenderer: SegmentPreviewCell,
+      cellRendererParams: { showLabel: layout === 'wide', previews: visualPreviews, connected: !serviceConnectionError, suppressMouseEventHandling: cellControlMouse,
+        play: (task: ExportTask, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); reportOperation('preview'); setComposedPreview(task); } } },
   ];
   const matchCount = activeMatch ? `${matchedIds.indexOf(activeMatch) + 1} / ${matchedIds.length}` : '';
   const searchStatus = !query ? '输入文案查找' : !matchedIds.length ? '无匹配片段' : activeMatch ? `第 ${matchCount} 个匹配片段` : `${matchedIds.length} 个匹配片段，点击下一个定位`;
@@ -785,27 +786,27 @@ export function App() {
     style={{ '--project-status-height': `${footerHeight}px` } as import('react').CSSProperties} className="relative mx-auto flex h-dvh min-w-0 max-w-[1600px] flex-col gap-1 px-4 py-3 pb-2 max-[600px]:p-2 max-[450px]:px-1">
     <header className="relative mb-1 flex min-h-8 flex-none flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <div className="flex min-w-0 flex-1 items-center gap-2 max-[600px]:basis-full">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-row-selected text-primary max-[800px]:hidden"><VideoIcon aria-hidden className="size-5" /></span>
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs max-[721px]:hidden"><VideoIcon aria-hidden className="size-5" /></span>
         <h1 className="m-0 flex min-w-0 max-w-full items-center text-lg leading-tight font-semibold" title={projectTitle}>
           <span className="min-w-0 truncate">{projectName}</span>
           {projectStyle && <>
             <span aria-hidden className="shrink-0 whitespace-pre">{' · '}</span>
-            <Button variant="link" size="sm" className="min-w-0 max-w-[80%] px-1 text-sm hover:bg-row-selected"
+            <Button variant="link" size="sm" className="min-w-0 max-w-[80%] px-1 text-sm hover:bg-row-selected aria-expanded:bg-row-selected"
               aria-haspopup="dialog" aria-expanded={detail === 'style'} onClick={event => openDetail('style', event.currentTarget)}>
-              <span className="truncate">{projectStyle.id}</span>
+              <span className="truncate">{projectStyle.id}</span><ChevronDownIcon aria-hidden className="size-3" />
             </Button>
           </>}
         </h1>
-        {status && !projectStyle && <span id="project-style" className="shrink-0 rounded-md bg-warning-surface px-2 py-0.5 text-xs text-warning">{missingStyle}</span>}
+        {status && !projectStyle && <span id="project-style" title="请在聊天中让 Codex 设置项目风格，再导出全片" className="shrink-0 rounded-md bg-warning-surface px-2 py-1 text-xs text-warning inset-ring inset-ring-warning/15">{missingStyle}</span>}
       </div>
-      {searchOpen && <section id="segment-search" className="absolute right-0 top-full z-30 mt-2 flex h-10 w-[424px] max-w-[calc(100%-38px)] max-[361px]:max-w-full items-center gap-1 rounded-lg border border-solid border-input bg-background px-1 shadow-md" role="dialog" aria-modal="false" aria-label="查找口播片段"
+      {searchOpen && <section id="segment-search" className="absolute right-0 top-full z-30 mt-2 flex h-10 w-[424px] max-w-[calc(100%-38px)] max-[400px]:max-w-full items-center gap-1 rounded-lg border border-solid border-input bg-background px-1 shadow-lg max-[361px]:gap-0" role="dialog" aria-modal="false" aria-label="查找口播片段"
         onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); closeSearch(); } }}>
-        <Input className="h-8 flex-1 border-transparent px-2 shadow-none" ref={searchInput} aria-label="查找文案" placeholder="查找文案" value={query}
+        <Input className="h-8 flex-1 border-transparent bg-muted px-2 shadow-none focus-visible:border-transparent" ref={searchInput} aria-label="查找文案" placeholder="查找文案" value={query}
           onChange={event => { setQuery(event.target.value); locate(event.target.value, 1, true); }}
           onKeyDown={event => { if (!event.nativeEvent.isComposing && event.key === 'Enter') { event.preventDefault(); locate(query, event.shiftKey ? -1 : 1); } }} />
         {query && <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="清空查找" title="清空查找"
           onClick={() => { setQuery(''); locate('', 1, true); searchInput.current?.focus(); }}><CrossCircledIcon aria-hidden /></Button>}
-        <span className="px-1 text-xs whitespace-nowrap tabular-nums text-muted-foreground" role="status" aria-label={searchStatus} title={searchStatus}>
+        <span className={`px-1 text-xs whitespace-nowrap tabular-nums ${query && !matchedIds.length ? 'text-warning' : 'text-primary'}`} role="status" aria-label={searchStatus} title={searchStatus}>
           {query && (matchCount || (matchedIds.length ? `${matchedIds.length} 个匹配` : searchStatus))}
         </span>
         <div className="flex flex-none items-center border-l border-input pl-1">
@@ -814,36 +815,36 @@ export function App() {
           <Button variant="ghost" size="icon-sm" aria-label="关闭查找" title="关闭查找（Esc）" onClick={closeSearch}><Cross2Icon aria-hidden /></Button>
         </div>
       </section>}
-      <div className="flex flex-none items-center gap-2 max-[800px]:gap-1 max-[600px]:w-full">
-        <Button size="sm" className={`max-[800px]:has-[>svg]:px-2 max-[321px]:has-[>svg]:px-1 disabled:pointer-events-auto ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={disabled} title={actionReason} onClick={() => { void addSegment(); }}><PlusIcon aria-hidden />新增口播片段</Button>
-        <Button variant="outline" size="sm" className="aria-expanded:border-primary aria-expanded:bg-row-selected aria-expanded:text-primary max-[800px]:has-[>svg]:px-2" ref={tableFallback}
+      <div className="flex flex-none items-center gap-2 max-[721px]:gap-1 max-[600px]:w-full">
+        <Button size="sm" aria-label="新增口播片段" className={`max-[800px]:has-[>svg]:px-2 disabled:pointer-events-auto ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={disabled} title={actionReason} onClick={() => { void addSegment(); }}><PlusIcon aria-hidden /><span>新增<span className="max-[321px]:hidden">口播片段</span></span></Button>
+        <Button variant="ghost" size="sm" className="aria-expanded:bg-row-selected aria-expanded:text-primary max-[800px]:has-[>svg]:px-2" ref={tableFallback}
           title="查找文案（Ctrl+F / ⌘F）" aria-keyshortcuts="Control+f Meta+f" aria-expanded={searchOpen} aria-controls="segment-search"
-          onClick={() => { if (searchOpen) searchInput.current?.select(); else { setSearchOpen(true); locate(query, 1, true); } }}><MagnifyingGlassIcon aria-hidden className="min-[600px]:max-[800px]:hidden max-[361px]:hidden" />查找</Button>
-        <Button variant="outline" size="sm" className="max-[800px]:has-[>svg]:px-2 max-[600px]:ml-auto" disabled={!status?.snapshot.projectStyle || !!error || exports.busy || !exports.exports || exports.exports.locked} aria-describedby={status && !projectStyle ? 'export-scope project-style' : 'export-scope'} onClick={() => { void exports.run(); }}><UploadIcon aria-hidden className="min-[600px]:max-[800px]:hidden max-[361px]:hidden" />导出全片</Button>
-        <Button variant="outline" size="icon-sm" ref={moreButton} aria-label="更多" title="更多操作" aria-haspopup="dialog" aria-expanded={detail === 'more'} onClick={event => openDetail('more', event.currentTarget)}><DotsHorizontalIcon aria-hidden /></Button>
+          onClick={() => { if (searchOpen) searchInput.current?.select(); else { setSearchOpen(true); locate(query, 1, true); } }}><MagnifyingGlassIcon aria-hidden className="min-[600px]:max-[721px]:hidden max-[361px]:hidden" />查找</Button>
+        <Button variant="outline" size="sm" title={status && !projectStyle ? missingStyle : '导出全片，查找与勾选不改变范围'} className="disabled:pointer-events-auto max-[800px]:has-[>svg]:px-2 max-[600px]:ml-auto" disabled={!status?.snapshot.projectStyle || !!error || exports.busy || !exports.exports || exports.exports.locked} aria-describedby={status && !projectStyle ? 'export-scope project-style' : 'export-scope'} onClick={() => { void exports.run(); }}><UploadIcon aria-hidden className="min-[600px]:max-[721px]:hidden max-[361px]:hidden" />导出全片</Button>
+        <Button variant="ghost" size="icon-sm" ref={moreButton} aria-label="更多" title="更多操作" aria-haspopup="dialog" aria-expanded={detail === 'more'} onClick={event => openDetail('more', event.currentTarget)}><DotsHorizontalIcon aria-hidden /></Button>
       </div>
       {speechLock && <p role="status" className="m-0 basis-full rounded-md bg-muted px-2 py-1 text-sm text-foreground">{speechLock}</p>}
     </header>
     <p id="export-scope" className="sr-only">全片导出：查找与勾选不改变范围</p>
     {detail === 'style' && projectStyle && <ProjectStylePanel key={projectStyle.styleId} style={projectStyle} onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
     {detail === 'more' && <DetailPanel title="更多操作" className="w-[360px] gap-2 p-4" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
-      <div className="flex flex-col gap-1 [&_button]:h-10 [&_button]:justify-start [&_button]:gap-3 [&_svg]:text-muted-foreground">
+      <div className="flex flex-col gap-1 border-t border-input pt-2 [&_button]:h-10 [&_button]:justify-start [&_button]:gap-3 [&_button]:px-2 [&_button>svg:first-child]:text-primary [&_button>svg:last-child]:text-muted-foreground">
         <Button variant="ghost" className="disabled:pointer-events-auto" disabled={disabled} title={actionReason} onClick={() => setDetail('paste')}><ClipboardIcon aria-hidden />粘贴多行文案<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" disabled={!speech} onClick={() => setDetail('voice')}><SpeakerLoudIcon aria-hidden />声音设置<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" disabled={!status || !!serviceConnectionError} onClick={() => { rememberOrigin(moreButton.current!, 'settings'); closeDetail(); setExportSettingsOpen(true); }}><GearIcon aria-hidden />导出设置<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" onClick={() => setDetail('tasks')}><ListBulletIcon aria-hidden />任务记录<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
       </div>
-      <Button variant="outline" size="sm" className="self-end" onClick={closeDetail}>关闭</Button>
     </DetailPanel>}
-    {detail === 'voice' && speech && <VoicePanel speech={speech} disabled={disabled} busy={editState.busy}
+    {detail === 'voice' && speech && <VoicePanel speech={speech} disabled={disabled} reason={actionReason} busy={editState.busy}
       error={operationErrors.voice} onChange={voice => { void changeVoice(voice); }}
       onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
-    {detail === 'tasks' && <DetailPanel title="任务记录" className="w-[560px]" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
-      <TaskDetails progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks} visualPreviews={visualPreviews}
-        segments={segments} cancel={id => { void exports.run(id); }} cancelBusy={exports.busy}
-        errors={[operationErrors.speech, exports.operationError, exports.connectionError].filter((message): message is string => !!message)}
-        retry={requestSpeech} retryReason={segment => actionsFor(segment).generate.reason} />
-      <Button variant="outline" size="sm" className="self-end" onClick={closeDetail}>关闭任务记录</Button>
+    {detail === 'tasks' && <DetailPanel title="任务记录" closeLabel="关闭任务记录" className="w-[600px]" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
+      <div className="-mx-1 min-h-20 space-y-4 overflow-y-auto overscroll-contain p-1">
+        <TaskDetails progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks} visualPreviews={visualPreviews}
+          segments={segments} cancel={id => { void exports.run(id); }} cancelBusy={exports.busy}
+          errors={[operationErrors.speech, exports.operationError, exports.connectionError].filter((message): message is string => !!message)}
+          retry={requestSpeech} retryReason={segment => actionsFor(segment).generate.reason} />
+      </div>
     </DetailPanel>}
     {detail === 'paste' && <PastePanel value={paste} busy={editState.busy} reason={actionReason}
       error={operationErrors.project ?? ''} onChange={setPaste}
@@ -854,49 +855,58 @@ export function App() {
     <AlertDialog open={!!speechRetry} onOpenChange={open => { if (!open) closeSpeechRetry(); }}>
       <AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); returnFocus.current.retry(); }}>
         <AlertDialogTitle>重试配音？</AlertDialogTitle>
-        <AlertDialogDescription>上次配音结果未知，可能已计费。请核对任务记录后决定是否重新提交。</AlertDialogDescription>
-        <div className="flex justify-end gap-2"><AlertDialogCancel>取消</AlertDialogCancel><Button variant="outline" disabled={disabled} onClick={() => { closeSpeechRetry(); if (speechRetry) void generateSpeech(speechRetry.segmentId, speechRetry); }}>确认重试</Button></div>
+        <AlertDialogDescription className="rounded-md bg-warning-surface p-3 text-warning">上次配音结果未知，可能已计费。请核对任务记录后决定是否重新提交。</AlertDialogDescription>
+        <div className="flex justify-end gap-2"><AlertDialogCancel>取消</AlertDialogCancel><Button disabled={disabled} onClick={() => { closeSpeechRetry(); if (speechRetry) void generateSpeech(speechRetry.segmentId, speechRetry); }}>确认重试</Button></div>
       </AlertDialogContent>
     </AlertDialog>
-    {audioHistory && <AudioHistoryPanel segmentId={audioHistory} speech={speech} retry={trigger => requestSpeech(audioHistory, trigger)} retryReason={historySegment ? actionsFor(historySegment).generate.reason : '片段已删除'} onClose={() => focusReturns.close(returnFocus.current.history, () => setAudioHistory(null))} restoreFocus={returnFocus.current.history} />}
-    {pauseEditor && <DetailPanel title="开口前停顿" description={`片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} onClose={() => { if (!segmentEditingBusy) closePause(); }} restoreFocus={returnFocus.current.pause}>
+    {audioHistory && <AudioHistoryPanel segmentId={audioHistory} order={historySegment?.order} speech={speech} retry={trigger => requestSpeech(audioHistory, trigger)} retryReason={historySegment ? actionsFor(historySegment).generate.reason : '片段已删除'} onClose={() => focusReturns.close(returnFocus.current.history, () => setAudioHistory(null))} restoreFocus={returnFocus.current.history} />}
+    {pauseEditor && <DetailPanel title="开口前停顿" className="w-[400px]" description={`片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} closeDisabled={segmentEditingBusy} onClose={closePause} restoreFocus={returnFocus.current.pause}>
       <form className="flex flex-col gap-3" onSubmit={event => { event.preventDefault(); savePause(); }}>
-        <label className="flex flex-col gap-1">停顿秒数<Input autoFocus inputMode="decimal" value={pauseEditor.value} disabled={disabled} aria-invalid={!!pauseEditor.error} onChange={event => setPauseEditor({ ...pauseEditor, value: event.target.value, error: undefined })} /></label>
-        {pauseEditor.error && <p role="alert" className="m-0 text-xs text-destructive">{pauseEditor.error}</p>}
+        <label className="flex flex-col gap-1">停顿秒数<Input autoFocus inputMode="decimal" value={pauseEditor.value} disabled={disabled} aria-invalid={!!pauseEditor.error} aria-describedby={pauseEditor.error ? 'pause-error' : undefined} onChange={event => setPauseEditor({ ...pauseEditor, value: event.target.value, error: undefined })} /></label>
+        {pauseEditor.error && <p id="pause-error" role="alert" className="m-0 text-xs text-destructive">{pauseEditor.error}</p>}
         <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={segmentEditingBusy} onClick={closePause}>取消</Button><Button type="submit" disabled={disabled}>保存</Button></div>
       </form>
     </DetailPanel>}
-    {assetRename && <DetailPanel title="重命名素材" label="重命名素材" restoreWithinLayer onClose={cancelAssetRename} restoreFocus={returnFocus.current.video}>
-      <label className="flex min-w-0 flex-col gap-1">素材名称<Input autoFocus aria-label="素材名称" maxLength={255} value={assetRename.name} disabled={editState.busy} onChange={event => setAssetRename(current => current && { ...current, name: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); saveAssetRename(); } }} /></label>
+    {assetRename && <DetailPanel title="重命名素材" className="w-[440px]" restoreWithinLayer closeDisabled={editState.busy} onClose={cancelAssetRename} restoreFocus={returnFocus.current.video}>
+      <label className="flex min-w-0 flex-col gap-1">素材名称<Input autoFocus aria-label="素材名称" maxLength={255} aria-invalid={!!renameError} aria-describedby={renameError ? 'rename-error' : undefined} value={assetRename.name} disabled={editState.busy} onChange={event => setAssetRename(current => current && { ...current, name: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); saveAssetRename(); } }} /></label>
       <p className="m-0 text-xs text-muted-foreground">修改项目中的素材名称，所有引用此素材的片段同步更新。</p>
-      {renameError && <p role="alert" className="m-0 text-xs text-destructive">{renameError}</p>}
+      {renameError && <p id="rename-error" role="alert" className="m-0 text-xs text-destructive">{renameError}</p>}
       <div className="flex justify-end gap-2"><Button variant="outline" disabled={editState.busy} onClick={cancelAssetRename}>取消</Button><Button disabled={editState.busy || !assetRename.name.trim()} onClick={saveAssetRename}>{editState.busy ? '正在保存…' : '保存名称'}</Button></div>
     </DetailPanel>}
-    {videoEditor && <DetailPanel title="添加画面素材" label="添加画面素材" restoreWithinLayer className="[&_p]:m-0 [&_button]:self-start" onClose={cancelVideo} restoreFocus={returnFocus.current.video}>
-      <label className="flex min-w-0 flex-col gap-1">从项目素材选取<NativeSelect aria-label="项目素材" value={videoEditor.assetId} disabled={editState.busy} onChange={event => { setVideoEditor({ ...videoEditor, assetId: event.target.value }); setSourcePath(''); }}>
-        <option value="">请选择素材</option>
-        {status?.snapshot.assets.filter(asset => !segmentMaterials(videoEditor.segment).includes(asset.id)).map(asset => <option key={asset.id} value={asset.id}>{asset.kind === 'image' ? '图片' : '视频'} · {asset.name}</option>)}
-      </NativeSelect></label>
-      <label className="flex min-w-0 flex-col gap-1">或从本地添加图片／视频<Input aria-label="本地素材绝对路径" value={sourcePath} disabled={editState.busy} onChange={event => setSourcePath(event.target.value)} placeholder="粘贴本地 PNG、JPEG 或视频完整路径" /></label>
-      <p>只复制指定文件，保留项目原件。素材的出现时间和位置由 agent 编排。</p>
-      <div className="flex flex-wrap items-center gap-2"><Button disabled={editState.busy || (!sourcePath.trim() && !videoEditor?.assetId)} onClick={() => { void saveVideo(); }}>{editState.busy ? '正在处理…' : '加入本句'}</Button><Button variant="outline" onClick={cancelVideo}>取消</Button></div>
+    {videoEditor && <DetailPanel title="添加画面素材" description={`片段 ${videoEditor.segment.order} · 选择项目素材或填写本地文件路径。`} restoreWithinLayer className="w-[520px]" onClose={cancelVideo} restoreFocus={returnFocus.current.video}>
+      <label className="flex min-w-0 flex-col gap-1">从项目素材选取
+        <NativeSelect aria-label="项目素材" value={videoEditor.assetId} disabled={editState.busy || !availableAssets?.length}
+          onChange={event => setVideoEditor({ ...videoEditor, assetId: event.target.value, sourcePath: '' })}>
+          <option value="">{availableAssets?.length ? '请选择素材' : '暂无可添加的项目素材'}</option>
+          {availableAssets?.map(asset => <option key={asset.id} value={asset.id}>{asset.kind === 'image' ? '图片' : '视频'} · {asset.name}</option>)}
+        </NativeSelect>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1">从本地添加图片或视频
+        <Input aria-label="本地素材绝对路径" value={videoEditor.sourcePath} disabled={editState.busy}
+          onChange={event => setVideoEditor({ ...videoEditor, sourcePath: event.target.value, assetId: '' })} placeholder="粘贴 PNG、JPEG 或视频的完整路径" />
+      </label>
+      <p className="text-xs text-muted-foreground">只复制指定文件，保留原件。素材的出现时间和位置由 Codex 编排。</p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" onClick={cancelVideo}>取消</Button>
+        <Button disabled={editState.busy || (!videoEditor.sourcePath.trim() && !videoEditor.assetId)} onClick={() => { void saveVideo(); }}>{editState.busy ? '正在处理…' : '加入本句'}</Button>
+      </div>
     </DetailPanel>}
-    {preview && <DetailPanel title={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} label={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} restoreWithinLayer className="max-h-[90dvh] overflow-y-auto" onClose={() => focusReturns.close(returnFocus.current.preview, () => setPreview(null))} restoreFocus={returnFocus.current.preview}>
+    {preview && <DetailPanel title={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} label={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} restoreWithinLayer closeLabel="关闭预览" closeRef={previewClose} description={previewAsset?.name} className="w-[840px] max-h-[90dvh]" onClose={() => focusReturns.close(returnFocus.current.preview, () => setPreview(null))} restoreFocus={returnFocus.current.preview}>
       {previewAsset?.kind === 'image'
-        ? <img className="block max-h-[60dvh] w-full object-contain" onError={() => reportOperation('preview', '图片原件不可读取，请检查项目素材文件')} alt={previewAsset?.name ?? '图片原件'} src={`${panelServiceUrl()}/api/media/${preview}/original`} />
-        : <video className="block max-h-[60dvh] w-full shrink-0" key={preview} controls muted autoPlay src={`${panelServiceUrl()}/api/media/${preview}/preview`} onError={() => reportOperation('preview', '原件预览不可用，请检查项目素材文件')} />}
+        ? <img className="block max-h-[60dvh] w-full rounded-lg bg-muted object-contain" onError={() => reportOperation('preview', '图片原件不可读取，请检查项目素材文件')} alt={previewAsset?.name ?? '图片原件'} src={`${panelServiceUrl()}/api/media/${preview}/original`} />
+        : <video className="block max-h-[60dvh] w-full shrink-0 rounded-lg bg-ink" key={preview} controls muted autoPlay src={`${panelServiceUrl()}/api/media/${preview}/preview`} onError={() => reportOperation('preview', '原件预览不可用，请检查项目素材文件')} />}
       {previewAsset?.derivation && <MaterialDerivationDetails key={preview} derivation={previewAsset.derivation} assets={status!.snapshot.assets} onOpen={assetId => {
-        setPreview(assetId);
+        reportOperation('preview'); setPreview(assetId);
         previewClose.current?.focus();
       }} />}
-      <Button ref={previewClose} variant="outline" onClick={() => focusReturns.close(returnFocus.current.preview, () => setPreview(null))}>关闭预览</Button>
+      {operationErrors.preview && <p role="alert" className="rounded-md bg-error-surface p-2 text-destructive">{operationErrors.preview}</p>}
     </DetailPanel>}
-    {composedPreview && <DetailPanel title="片段合成预览" label="片段合成预览" restoreWithinLayer onClose={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))} restoreFocus={returnFocus.current.preview}>
+    {composedPreview && <DetailPanel title="片段合成预览" closeLabel="关闭预览" description={previewSegment ? `片段 ${previewSegment.order}` : undefined} className="w-[840px]" restoreWithinLayer onClose={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))} restoreFocus={returnFocus.current.preview}>
       {composedPreviewStatus?.outputStatus === 'cleaned' ? <p role="status">{composedPreviewStatus.outputMessage}</p> : <>
-        {!composedPreviewStatus?.current && <p role="status">相关输入已变化，此预览待更新，请让 agent 重新制作。</p>}
-        <video className="block max-h-[60dvh] w-full shrink-0" controls autoPlay src={composedPreview.output?.previewUrl ?? composedPreview.output?.url} onError={() => reportOperation('preview', '片段合成预览不可播放，请检查任务结果')} />
+        {!composedPreviewStatus?.current && <p role="status" className="rounded-md bg-warning-surface p-2 text-warning">相关输入已变化，此预览待更新，请让 Codex 重新制作。</p>}
+        <video className="block max-h-[60dvh] w-full shrink-0 rounded-lg bg-ink" controls autoPlay src={composedPreview.output?.previewUrl ?? composedPreview.output?.url} onError={() => reportOperation('preview', '片段合成预览不可播放，请检查任务结果')} />
       </>}
-      <Button variant="outline" onClick={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))}>关闭预览</Button>
+      {operationErrors.preview && <p role="alert" className="rounded-md bg-error-surface p-2 text-destructive">{operationErrors.preview}</p>}
     </DetailPanel>}
     {deleteTargets && <DeleteConfirm targets={deleteTargets.targets} draft={segmentDetail.draft} disabled={disabled} lock={actionReason}
       onClose={() => focusReturns.close(deleteTargets.origin, () => setDeleteTargets(null))} restoreFocus={deleteTargets.origin}
@@ -916,7 +926,7 @@ export function App() {
       else setRowMenuOpen(false);
     }}>
     <ContextMenuTrigger asChild>
-    <div className="segment-grid relative w-full min-w-0 flex-1 min-h-0" ref={gridElement} onKeyDownCapture={event => {
+    <div className="segment-grid relative min-h-0 w-full min-w-0 flex-1 rounded-(--radius-panel) bg-background shadow-xs" ref={gridElement} onKeyDownCapture={event => {
       const target = event.target as HTMLElement;
       const id = target.matches('[role="gridcell"]') ? target.closest('[row-id]')?.getAttribute('row-id') : null;
       const segment = id && grid.current?.getRowNode(id)?.data;
@@ -985,7 +995,7 @@ export function App() {
       if (target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"], .ag-popup-editor') || editing.getState().editing) return;
       event.preventDefault();
     }}>{drag.indicator}<AgGridProvider modules={gridModules}><AgGridReact
-      animateRows={false}
+      animateRows={false} suppressColumnMoveAnimation
       // AG Grid 为覆盖式滚动条绘制 16px，预留这段宽度，避免遮住行末预览。
       scrollbarWidth={reserveScrollbarSpace ? undefined : 16} alwaysShowVerticalScroll
       popupParent={document.body}
@@ -1026,8 +1036,11 @@ export function App() {
     }}>
       {(() => {
         const menu = segmentRowMenu(segmentActions({ segment: rowMenu.anchor, segments: rowMenu.targets, checkedIds: rowMenu.targets.map(item => item.id), reason: actionReason }), rowMenu.anchor.order);
-        return <><div className="px-2 py-1 text-xs text-muted-foreground">{menu.scope}</div>
-          {menu.items.map(item => <ContextMenuItem key={item.key} aria-label={item.label} aria-description={item.reason || undefined} disabled={!item.enabled} title={item.reason} onSelect={() => { if (item.key === 'delete') requestDelete(); else void insertRelative(item.key); }}>{item.label}{item.reason && <span className="text-xs text-muted-foreground"> · {item.reason}</span>}</ContextMenuItem>)}</>;
+        return <><div className="mx-1 mb-1 border-b border-input px-1 py-1.5 text-xs font-medium text-muted-foreground">{menu.scope}</div>
+          {menu.items.map(item => <ContextMenuItem key={item.key} variant={item.key === 'delete' ? 'destructive' : 'default'} aria-label={item.label} aria-description={item.reason || undefined} disabled={!item.enabled} title={item.reason} onSelect={() => { if (item.key === 'delete') requestDelete(); else void insertRelative(item.key); }}>
+            {item.key === 'delete' ? <TrashIcon aria-hidden /> : item.key === 'before' ? <ArrowUpIcon aria-hidden /> : <ArrowDownIcon aria-hidden />}
+            <span>{item.label}{item.reason && <span className="block text-xs text-muted-foreground">{item.reason}</span>}</span>
+          </ContextMenuItem>)}</>;
       })()}
     </RowMenu>}
     </ContextMenu>
@@ -1041,7 +1054,7 @@ export function App() {
       {segmentDetail.acquiring && <span role="status" className="pointer-events-none absolute right-2 bottom-full z-10 rounded bg-background px-1 shadow-sm">正在取得修改权</span>}
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 max-[600px]:gap-x-1">
         {selectedIds.length > 0 && <>
-          <span className="flex-none rounded-md bg-row-selected px-2 py-1 font-medium text-primary" aria-label="勾选范围" aria-live="polite">已勾选 {selectedIds.length} 条</span>
+          <span className="flex-none rounded-md bg-row-selected px-2 py-1 font-medium text-primary tabular-nums" aria-label="勾选范围" aria-live="polite">已勾选 {selectedIds.length} 条</span>
           <Button variant="ghost" size="sm" onClick={() => grid.current?.deselectAll()}>清空勾选</Button>
           <Button variant="ghost" size="sm" className={`text-destructive hover:bg-error-surface hover:text-destructive ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!checkedAction?.enabled} title={checkedAction?.reason} onClick={event => {
             if (!status) return;
@@ -1050,16 +1063,16 @@ export function App() {
         </>}
         {footerDraftStatus && <span data-save-status role="status" className={segmentDetail.draftError || segmentDetail.deleted ? 'text-destructive' : undefined}>{footerDraftStatus}</span>}
         {segmentDetail.notice && <span role="status">{segmentDetail.notice}</span>}
-        {showDraftRecovery && <Button aria-label="回到草稿" variant="ghost" size="sm" onClick={event => {
+        {showDraftRecovery && <Button aria-label="回到草稿" className="text-primary" variant="outline" size="sm" onClick={event => {
           if (segmentDetail.deleted) { rememberOrigin(event.currentTarget, 'draft'); setDeletedDraftOpen(true); }
           else segmentDetail.returnToDraft();
         }}>回到草稿</Button>}
         {segmentDetail.draft && segmentDetail.draftError && !segmentDetail.deleted && <>
-          {segmentDetail.draft.phase !== 'blocked' && <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving || bindingUnavailable} onClick={segmentDetail.saveAndExit}>保存并退出</Button>}
+          {segmentDetail.draft.phase !== 'blocked' && <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving || bindingUnavailable} className="bg-row-selected text-primary" onClick={segmentDetail.saveAndExit}>保存并退出</Button>}
           <Button variant="ghost" size="sm" onClick={() => { void navigator.clipboard.writeText(segmentDetail.draft!.text).catch(failed); }}>复制草稿</Button>
-          <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving} onClick={segmentDetail.discard}>放弃草稿</Button>
+          <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving} className="text-destructive hover:text-destructive" onClick={segmentDetail.discard}>放弃草稿</Button>
         </>}
-        {progress.length > 0 && <span role="status" className="text-running">{progress.map(task => task.label).join(' · ')}</span>}
+        {progress.length > 0 && <span role="status" className="rounded-md bg-row-selected px-2 py-1 font-medium text-running tabular-nums">{progress.map(task => task.label).join(' · ')}</span>}
         <div className={`flex min-w-0 grow items-center justify-between gap-1 ${speechProblems.length ? 'basis-full' : ''}`}>
           <div role="status" className="min-w-0">
             {speechProblems.length > 0 && <Button variant="ghost" size="sm" className="min-w-8 max-w-full text-destructive hover:text-destructive" onClick={event => openDetail('tasks', event.currentTarget)}>
@@ -1075,7 +1088,7 @@ export function App() {
       </p>}
       {panelUpdateError && <p role="alert">{panelUpdateError}</p>}
       {versionMismatch && <p role="alert" className="text-destructive">{versionIssue}</p>}
-      {(error || segmentDetail.draftError || Object.values(operationErrors).some(Boolean) || exports.connectionError || exports.operationError || exportProblems.length > 0 || selectionState.includes('断开')) && <div className="max-h-[22dvh] overflow-auto rounded-md bg-error-surface px-2 py-1 text-destructive" aria-label="操作异常">
+      {(error || segmentDetail.draftError || Object.values(operationErrors).some(Boolean) || exports.connectionError || exports.operationError || exportProblems.length > 0 || selectionState.includes('断开')) && <div className="mt-1 max-h-[22dvh] overflow-auto rounded-md border-l-2 border-destructive bg-error-surface px-3 py-1.5 leading-5 text-destructive" aria-label="操作异常">
         {error && <p role="alert">{error}</p>}
         {segmentDetail.draftError && <p role="alert">{segmentDetail.draftError}</p>}
         {Object.entries(operationErrors).filter(([, message]) => message).map(([kind, message]) => <p key={kind} role="alert">{message}</p>)}

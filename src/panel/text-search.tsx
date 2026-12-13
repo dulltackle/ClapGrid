@@ -16,8 +16,8 @@ export function SearchText({ text, query, current }: { text: string; query: stri
   const ranges = textMatches(text, query);
   const parts = []; let end = 0;
   for (const [start, next] of ranges) {
-    parts.push(text.slice(end, start), <mark className={current ? "bg-[#ffd35c] text-inherit" : "bg-[#fff0a6] text-inherit"} key={start}>{text.slice(start, next)}</mark>); end = next;
+    parts.push(text.slice(end, start), <mark className={current ? "rounded-xs bg-current-match text-inherit underline underline-offset-2" : "rounded-xs bg-match text-inherit"} key={start}>{text.slice(start, next)}</mark>); end = next;
   }
   parts.push(text.slice(end));
-  return <span className={`text-summary block whitespace-pre-wrap wrap-anywhere text-base ${current ? 'text-search-current' : ''}`}>{parts}</span>;
+  return <span className={`text-summary block empty:before:text-muted-foreground empty:before:content-['填写文案'] whitespace-pre-wrap wrap-anywhere text-base ${current ? 'text-search-current' : ''}`}>{parts}</span>;
 }

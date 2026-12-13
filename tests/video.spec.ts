@@ -2,6 +2,26 @@ import { test, expect } from './helpers/media-project.js';
 import { holdRequest, holdResponse } from './helpers/response-gate.js';
 import { codexClient } from '../src/shared/client.js';
 
+test('选取项目素材与填写本地路径互斥，清空后不能误加原先选择的素材', async ({ page, project, mediaFiles }) => {
+  await project.seed(['选择素材']);
+  const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
+  await page.goto(project.url);
+  await page.getByRole('button', { name: /片段 1 画面素材/ }).click();
+  await page.getByRole('button', { name: '为片段 1 添加画面素材' }).click();
+  const choice = page.getByLabel('项目素材', { exact: true });
+  const path = page.getByLabel('本地素材绝对路径');
+  await choice.selectOption(asset.id);
+  await path.fill('/local.png');
+  await expect(choice).toHaveValue('');
+  await path.clear();
+  await expect(page.getByRole('button', { name: '加入本句' })).toBeDisabled();
+  await path.fill('/local.png');
+  await choice.selectOption(asset.id);
+  await expect(path).toHaveValue('');
+  await page.keyboard.press('Escape');
+  expect((await project.status()).snapshot.segments[0]!.materials).toBeUndefined();
+});
+
 for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360 }]) test(`真实视频导入关联、缩略图解码和原生预览 ${viewport.width}`, async ({ page, project, mediaFiles }) => {
   await page.setViewportSize(viewport); await page.emulateMedia({ reducedMotion: 'reduce' });
   const [id] = await project.seed(['视频片段']); await page.goto(project.url);
