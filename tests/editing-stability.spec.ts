@@ -157,6 +157,31 @@ test('面板短暂变高再恢复时保留表尾草稿位置，主动滚动优�
   await expect.poll(top).toBe(100);
 });
 
+test('快速缩放后，独立滚动条不能把恢复的表尾拉回旧位置', async ({ page, project }) => {
+  await project.seed(Array.from({ length: 30 }, (_, index) => `片段 ${index + 1}`));
+  await page.setViewportSize({ width: 758, height: 548 });
+  await page.goto(project.url);
+  await expect(page.getByText('片段 1', { exact: true })).toBeVisible();
+  const viewport = page.locator('.ag-grid-viewport');
+  const bar = page.locator('.ag-body-vertical-scroll-viewport');
+  await bar.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(page.getByText('片段 30', { exact: true })).toBeInViewport();
+  const before = await viewport.evaluate(element => element.scrollTop);
+  // 两次缩放合并到一帧时，内容区已经恢复，滚动条仍保留放大时的较小上限。
+  const clamped = await bar.evaluate(async element => {
+    const height = element.style.minHeight;
+    element.style.minHeight = `${element.clientHeight + 274}px`;
+    const top = element.scrollTop;
+    element.style.minHeight = height;
+    window.dispatchEvent(new Event('resize'));
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    return top;
+  });
+  expect(clamped).toBeLessThan(before);
+  expect(await viewport.evaluate(element => element.scrollTop)).toBe(before);
+  expect(await bar.evaluate(element => element.scrollTop)).toBe(before);
+});
+
 test('退出部分可见片段的编辑时不把整行滚入视口', async ({ page, project }) => {
   const ids = await project.seed(Array.from({ length: 12 }, (_, index) => `片段 ${index + 1}`));
   await page.setViewportSize({ width: 780, height: 579 });
