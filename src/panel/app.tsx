@@ -813,25 +813,23 @@ export function App() {
     <p id="export-scope" className="sr-only">全片导出：查找与勾选不改变范围</p>
     {detail === 'style' && projectStyle && <ProjectStylePanel key={projectStyle.styleId} style={projectStyle} onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
     {detail === 'more' && <DetailPanel title="更多操作" className="w-[360px] gap-2 p-4" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
-      <div className="flex flex-col gap-1 border-y border-input py-2 [&_button]:h-10 [&_button]:justify-start [&_button]:gap-3 [&_button]:px-2 [&_button>svg:first-child]:text-primary [&_button>svg:last-child]:text-muted-foreground">
+      <div className="flex flex-col gap-1 border-t border-input pt-2 [&_button]:h-10 [&_button]:justify-start [&_button]:gap-3 [&_button]:px-2 [&_button>svg:first-child]:text-primary [&_button>svg:last-child]:text-muted-foreground">
         <Button variant="ghost" className="disabled:pointer-events-auto" disabled={disabled} title={actionReason} onClick={() => setDetail('paste')}><ClipboardIcon aria-hidden />粘贴多行文案<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" disabled={!speech} onClick={() => setDetail('voice')}><SpeakerLoudIcon aria-hidden />声音设置<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" disabled={!status || !!serviceConnectionError} onClick={() => { rememberOrigin(moreButton.current!, 'settings'); closeDetail(); setExportSettingsOpen(true); }}><GearIcon aria-hidden />导出设置<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" onClick={() => setDetail('tasks')}><ListBulletIcon aria-hidden />任务记录<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
       </div>
-      <Button variant="outline" size="sm" className="self-end" onClick={closeDetail}>关闭</Button>
     </DetailPanel>}
     {detail === 'voice' && speech && <VoicePanel speech={speech} disabled={disabled} reason={actionReason} busy={editState.busy}
       error={operationErrors.voice} onChange={voice => { void changeVoice(voice); }}
       onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
-    {detail === 'tasks' && <DetailPanel title="任务记录" className="w-[600px]" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
+    {detail === 'tasks' && <DetailPanel title="任务记录" closeLabel="关闭任务记录" className="w-[600px]" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
       <div className="-mx-1 min-h-20 space-y-4 overflow-y-auto overscroll-contain p-1">
         <TaskDetails progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks} visualPreviews={visualPreviews}
           segments={segments} cancel={id => { void exports.run(id); }} cancelBusy={exports.busy}
           errors={[operationErrors.speech, exports.operationError, exports.connectionError].filter((message): message is string => !!message)}
           retry={requestSpeech} retryReason={segment => actionsFor(segment).generate.reason} />
       </div>
-      <Button variant="outline" size="sm" className="self-end" onClick={closeDetail}>关闭任务记录</Button>
     </DetailPanel>}
     {detail === 'paste' && <PastePanel value={paste} busy={editState.busy} reason={actionReason}
       error={operationErrors.project ?? ''} onChange={setPaste}
@@ -847,14 +845,14 @@ export function App() {
       </AlertDialogContent>
     </AlertDialog>
     {audioHistory && <AudioHistoryPanel segmentId={audioHistory} order={historySegment?.order} speech={speech} retry={trigger => requestSpeech(audioHistory, trigger)} retryReason={historySegment ? actionsFor(historySegment).generate.reason : '片段已删除'} onClose={() => focusReturns.close(returnFocus.current.history, () => setAudioHistory(null))} restoreFocus={returnFocus.current.history} />}
-    {pauseEditor && <DetailPanel title="开口前停顿" className="w-[400px]" description={`片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} onClose={() => { if (!segmentEditingBusy) closePause(); }} restoreFocus={returnFocus.current.pause}>
+    {pauseEditor && <DetailPanel title="开口前停顿" className="w-[400px]" description={`片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} closeDisabled={segmentEditingBusy} onClose={closePause} restoreFocus={returnFocus.current.pause}>
       <form className="flex flex-col gap-3" onSubmit={event => { event.preventDefault(); savePause(); }}>
         <label className="flex flex-col gap-1">停顿秒数<Input autoFocus inputMode="decimal" value={pauseEditor.value} disabled={disabled} aria-invalid={!!pauseEditor.error} aria-describedby={pauseEditor.error ? 'pause-error' : undefined} onChange={event => setPauseEditor({ ...pauseEditor, value: event.target.value, error: undefined })} /></label>
         {pauseEditor.error && <p id="pause-error" role="alert" className="m-0 text-xs text-destructive">{pauseEditor.error}</p>}
         <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={segmentEditingBusy} onClick={closePause}>取消</Button><Button type="submit" disabled={disabled}>保存</Button></div>
       </form>
     </DetailPanel>}
-    {assetRename && <DetailPanel title="重命名素材" className="w-[440px]" restoreWithinLayer onClose={cancelAssetRename} restoreFocus={returnFocus.current.video}>
+    {assetRename && <DetailPanel title="重命名素材" className="w-[440px]" restoreWithinLayer closeDisabled={editState.busy} onClose={cancelAssetRename} restoreFocus={returnFocus.current.video}>
       <label className="flex min-w-0 flex-col gap-1">素材名称<Input autoFocus aria-label="素材名称" maxLength={255} aria-invalid={!!renameError} aria-describedby={renameError ? 'rename-error' : undefined} value={assetRename.name} disabled={editState.busy} onChange={event => setAssetRename(current => current && { ...current, name: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); saveAssetRename(); } }} /></label>
       <p className="m-0 text-xs text-muted-foreground">修改项目中的素材名称，所有引用此素材的片段同步更新。</p>
       {renameError && <p id="rename-error" role="alert" className="m-0 text-xs text-destructive">{renameError}</p>}
@@ -878,7 +876,7 @@ export function App() {
         <Button disabled={editState.busy || (!videoEditor.sourcePath.trim() && !videoEditor.assetId)} onClick={() => { void saveVideo(); }}>{editState.busy ? '正在处理…' : '加入本句'}</Button>
       </div>
     </DetailPanel>}
-    {preview && <DetailPanel title={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} label={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} restoreWithinLayer description={previewAsset?.name} className="w-[840px] max-h-[90dvh]" onClose={() => focusReturns.close(returnFocus.current.preview, () => setPreview(null))} restoreFocus={returnFocus.current.preview}>
+    {preview && <DetailPanel title={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} label={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} restoreWithinLayer closeLabel="关闭预览" closeRef={previewClose} description={previewAsset?.name} className="w-[840px] max-h-[90dvh]" onClose={() => focusReturns.close(returnFocus.current.preview, () => setPreview(null))} restoreFocus={returnFocus.current.preview}>
       {previewAsset?.kind === 'image'
         ? <img className="block max-h-[60dvh] w-full rounded-lg bg-muted object-contain" onError={() => reportOperation('preview', '图片原件不可读取，请检查项目素材文件')} alt={previewAsset?.name ?? '图片原件'} src={`${panelServiceUrl()}/api/media/${preview}/original`} />
         : <video className="block max-h-[60dvh] w-full shrink-0 rounded-lg bg-ink" key={preview} controls muted autoPlay src={`${panelServiceUrl()}/api/media/${preview}/preview`} onError={() => reportOperation('preview', '原件预览不可用，请检查项目素材文件')} />}
@@ -887,15 +885,13 @@ export function App() {
         previewClose.current?.focus();
       }} />}
       {operationErrors.preview && <p role="alert" className="rounded-md bg-error-surface p-2 text-destructive">{operationErrors.preview}</p>}
-      <Button ref={previewClose} variant="outline" className="self-end" onClick={() => focusReturns.close(returnFocus.current.preview, () => setPreview(null))}>关闭预览</Button>
     </DetailPanel>}
-    {composedPreview && <DetailPanel title="片段合成预览" description={previewSegment ? `片段 ${previewSegment.order}` : undefined} className="w-[840px]" restoreWithinLayer onClose={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))} restoreFocus={returnFocus.current.preview}>
+    {composedPreview && <DetailPanel title="片段合成预览" closeLabel="关闭预览" description={previewSegment ? `片段 ${previewSegment.order}` : undefined} className="w-[840px]" restoreWithinLayer onClose={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))} restoreFocus={returnFocus.current.preview}>
       {composedPreviewStatus?.outputStatus === 'cleaned' ? <p role="status">{composedPreviewStatus.outputMessage}</p> : <>
         {!composedPreviewStatus?.current && <p role="status" className="rounded-md bg-warning-surface p-2 text-warning">相关输入已变化，此预览待更新，请让 Codex 重新制作。</p>}
         <video className="block max-h-[60dvh] w-full shrink-0 rounded-lg bg-ink" controls autoPlay src={composedPreview.output?.previewUrl ?? composedPreview.output?.url} onError={() => reportOperation('preview', '片段合成预览不可播放，请检查任务结果')} />
       </>}
       {operationErrors.preview && <p role="alert" className="rounded-md bg-error-surface p-2 text-destructive">{operationErrors.preview}</p>}
-      <Button variant="outline" className="self-end" onClick={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))}>关闭预览</Button>
     </DetailPanel>}
     {deleteTargets && <DeleteConfirm targets={deleteTargets.targets} draft={segmentDetail.draft} disabled={disabled} lock={actionReason}
       onClose={() => focusReturns.close(deleteTargets.origin, () => setDeleteTargets(null))} restoreFocus={deleteTargets.origin}

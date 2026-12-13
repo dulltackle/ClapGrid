@@ -38,10 +38,9 @@ export function AudioHistoryPanel({ segmentId, order, speech, onClose, restoreFo
         </li>)}</ul>
       </section>}
     </div>
-    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-input pt-3">
-      {canRetry && retryReason && <span className="mr-auto text-xs text-muted-foreground">{retryReason}</span>}
-      {canRetry && <Button disabled={!!retryReason} title={retryReason} onClick={event => retry(event.currentTarget)}>重试配音</Button>}
-      <Button variant="outline" onClick={onClose}>关闭</Button>
-    </div>
+    {canRetry && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-input pt-3">
+      {retryReason && <span className="mr-auto text-xs text-muted-foreground">{retryReason}</span>}
+      <Button disabled={!!retryReason} title={retryReason} onClick={event => retry(event.currentTarget)}>重试配音</Button>
+    </div>}
   </DetailPanel>;
 }

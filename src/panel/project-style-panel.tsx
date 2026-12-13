@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Button } from '@/components/ui/index.js';
 import type { ProjectStyle } from '../shared/contracts.js';
 import { DetailPanel } from './detail-panel.js';
 import { panelServiceUrl } from './service-url.js';
@@ -20,6 +19,5 @@ export function ProjectStylePanel({ style, onClose, restoreFocus }: {
           src={`${panelServiceUrl()}/api/project-style/poster?styleId=${style.styleId}`} onError={() => setPosterFailed(true)} />
         <figcaption className="mt-2 text-center text-xs text-muted-foreground">风格示例，不是本项目的画面</figcaption>
       </figure>}
-    <Button variant="outline" size="sm" className="self-end" onClick={onClose}>关闭</Button>
   </DetailPanel>;
 }

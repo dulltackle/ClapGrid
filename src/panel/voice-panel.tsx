@@ -1,4 +1,4 @@
-import { Button, NativeSelect } from '@/components/ui/index.js';
+import { NativeSelect } from '@/components/ui/index.js';
 import type { SpeechStatus, Voice } from '../shared/contracts.js';
 import { DetailPanel } from './detail-panel.js';
 
@@ -13,8 +13,7 @@ export function VoicePanel({ speech, disabled, busy, reason, error, onChange, on
   onClose: () => void;
   restoreFocus: () => void;
 }) {
-  const close = () => { if (!busy) onClose(); };
-  return <DetailPanel title="统一声音设置" className="w-[560px]" onClose={close} restoreFocus={restoreFocus}
+  return <DetailPanel title="统一声音设置" className="w-[560px]" closeLabel="关闭声音设置" closeDisabled={busy} onClose={onClose} restoreFocus={restoreFocus}
     description="更改后自动保存，适用于全部片段。与新设置不符的配音需重新生成。">
     <div className="grid grid-cols-2 gap-3 max-[360px]:grid-cols-1">
       <label className="flex min-w-0 flex-col gap-1 text-sm">统一音色
@@ -37,6 +36,5 @@ export function VoicePanel({ speech, disabled, busy, reason, error, onChange, on
     </div>
     {(busy || reason) && <p role="status" className="text-sm text-muted-foreground">{busy ? '正在保存声音设置…' : reason}</p>}
     {error && <p role="alert" className="rounded-md bg-error-surface p-2 text-sm text-destructive">{error}</p>}
-    <Button variant="outline" size="sm" className="self-end" disabled={busy} onClick={close}>关闭声音设置</Button>
   </DetailPanel>;
 }

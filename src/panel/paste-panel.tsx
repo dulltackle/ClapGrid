@@ -28,7 +28,7 @@ export function PastePanel({ value, busy, reason, error, onChange, onSubmit, onC
   useEffect(() => {
     if (!busy && submitted) input.current?.focus();
   }, [busy, submitted]);
-  return <DetailPanel title="粘贴多行文案" description="每个非空行创建一个口播片段，按原顺序追加到表格末尾。" onClose={() => { if (!busy) onClose(); }} restoreFocus={restoreFocus}>
+  return <DetailPanel title="粘贴多行文案" description="每个非空行创建一个口播片段，按原顺序追加到表格末尾。" closeDisabled={busy} onClose={onClose} restoreFocus={restoreFocus}>
     {error && <p role="alert" className="m-0 rounded-md bg-error-surface p-2 text-destructive">{error}</p>}
     <Textarea ref={input} aria-label="多行文案" autoFocus className="h-[clamp(112px,36dvh,320px)] shrink-0 text-base" aria-keyshortcuts="Control+Enter Meta+Enter" value={value} disabled={busy}
       onKeyDown={event => {
@@ -41,7 +41,6 @@ export function PastePanel({ value, busy, reason, error, onChange, onSubmit, onC
       <span role="status" className={`mr-auto text-sm tabular-nums ${statusColor}`}>{status}</span>
       <kbd className="rounded border border-input bg-muted px-1.5 py-0.5 font-sans text-xs text-muted-foreground max-[520px]:hidden">{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} + Enter</kbd>
       <Button size="sm" disabled={disabled} aria-keyshortcuts="Control+Enter Meta+Enter" title="按非空行新增（Ctrl+Enter / ⌘Enter）" onClick={submit}>按非空行新增</Button>
-      <Button variant="outline" size="sm" disabled={busy} onClick={onClose}>关闭</Button>
     </div>
   </DetailPanel>;
 }

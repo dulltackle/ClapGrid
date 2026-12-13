@@ -1,5 +1,6 @@
 import { panelServiceUrl } from './service-url.js';
-import { Button, Input, NativeSelect, Dialog, DialogContent, DialogTitle, DialogDescription } from './components/ui/index.js';
+import { Button, Input, NativeSelect } from '@/components/ui/index.js';
+import { DetailPanel } from './detail-panel.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { queryExportSettings, saveExportSettings, setBackgroundMusic } from '../shared/client.js';
 import type { ExportSettings, ExportStatus, ServiceStatus } from '../shared/contracts.js';
@@ -50,7 +51,6 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
     return setBackgroundMusic(panelServiceUrl(), file ? { expected, file } : { expected, sourcePath: null }, token, signal);
   });
   const close = async () => {
-    if (activity.busy) return;
     if (!owns || await editing.cancel('settings')) onClose();
   };
   const disabled = mode !== 'editing';
@@ -59,13 +59,9 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
     : activity.busy || activity.editing || status.modification ? '请先结束当前编辑' : '';
   const settings = owns ? draft : status.snapshot.exportSettings;
   const issues = details?.issues ?? [];
-  return <Dialog open onOpenChange={open => { if (!open) void close(); }}>
-    <DialogContent className="w-[560px] gap-3 [overflow-wrap:anywhere] [&>*]:shrink-0" onCloseAutoFocus={event => { event.preventDefault(); restoreFocus(); }}>
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <DialogTitle className="text-lg font-semibold">全片导出设置</DialogTitle>
-      <span className="rounded-md bg-row-selected px-2 py-1 text-xs font-medium text-primary">MP4 · 1920 × 1080 · 16:9</span>
-    </div>
-    <DialogDescription className="text-sm text-muted-foreground">下一次导出采用当前设置。修改设置不会生成配音或更改已有成片。</DialogDescription>
+  return <DetailPanel title="全片导出设置" className="w-[560px]" closeLabel="关闭设置" closeDisabled={activity.busy} onClose={close} restoreFocus={restoreFocus}
+    titleExtra={<span className="rounded-md bg-row-selected px-2 py-1 text-xs font-medium text-primary">MP4 · 1920 × 1080 · 16:9</span>}
+    description="下一次导出采用当前设置。修改设置不会生成配音或更改已有成片。">
     <div className="grid grid-cols-2 gap-3 max-[360px]:grid-cols-1">
       <label className="flex min-w-0 flex-col gap-1">编码<NativeSelect aria-label="导出编码" disabled={disabled} value={settings.codec} onChange={event => { void save({ ...draft, codec: event.target.value as ExportSettings['codec'] }); }}>
         <option value="libx264">H.264（默认）</option><option value="mpeg4">MPEG-4 Part 2</option>
@@ -91,8 +87,6 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
       {mode === 'view' && editReason && <p className="basis-full text-xs text-warning">{editReason}</p>}
       <p className={`mr-auto text-xs ${message === '已保存' ? 'text-ok' : message.includes('失败') || message.includes('断开') ? 'text-destructive' : 'text-muted-foreground'}`} role="status">{message}</p>
       {mode === 'view' && <Button disabled={!!editReason} onClick={() => { void edit(); }}>编辑设置</Button>}
-      <Button variant="outline" disabled={mode === 'saving'} onClick={() => { void close(); }}>关闭设置</Button>
     </div>
-    </DialogContent>
-  </Dialog>;
+  </DetailPanel>;
 }
