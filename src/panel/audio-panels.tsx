@@ -10,8 +10,12 @@ export function AudioHistoryPanel({ segmentId, order, speech, onClose, restoreFo
   const tasks = speech?.tasks.filter(task => task.segmentId === segmentId).reverse() ?? [];
   const audio = speech?.audio.filter(audio => audio.segmentId === segmentId).reverse() ?? [];
   const canRetry = tasks[0]?.state === 'failed' || tasks[0]?.state === 'unknown';
-  return <DetailPanel label="保留音频" title="配音详情与保留音频" description={`${order ? `片段 ${order} · ` : ''}任务和音频均按时间从新到旧排列。`} onClose={onClose} restoreFocus={restoreFocus} restoreWithinLayer>
-    <div className="min-h-20 space-y-4 overflow-y-auto overscroll-contain p-1">
+  return <DetailPanel label="保留音频" title="配音详情与保留音频" description={`${order ? `片段 ${order} · ` : ''}任务和音频均按时间从新到旧排列。`} onClose={onClose} restoreFocus={restoreFocus} restoreWithinLayer
+    footer={canRetry && <>
+      {retryReason && <span className="mr-auto min-w-0 flex-1 max-h-[20dvh] overflow-y-auto text-xs text-muted-foreground">{retryReason}</span>}
+      <Button disabled={!!retryReason} title={retryReason} onClick={event => retry(event.currentTarget)}>重试配音</Button>
+    </>}>
+    <div className="space-y-4">
       {!!tasks.length && <section aria-label="配音任务记录" className="space-y-1">
         <h3 className="mt-0 mb-2 text-sm font-semibold">配音任务记录</h3>
         {tasks.map(task => {
@@ -38,9 +42,5 @@ export function AudioHistoryPanel({ segmentId, order, speech, onClose, restoreFo
         </li>)}</ul>
       </section>}
     </div>
-    {canRetry && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-input pt-3">
-      {retryReason && <span className="mr-auto text-xs text-muted-foreground">{retryReason}</span>}
-      <Button disabled={!!retryReason} title={retryReason} onClick={event => retry(event.currentTarget)}>重试配音</Button>
-    </div>}
   </DetailPanel>;
 }

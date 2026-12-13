@@ -89,7 +89,7 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
       <div className="sticky top-0 z-10 flex min-w-0 items-center gap-1 border-b border-input bg-background px-3 py-2 max-[361px]:px-2">
         <span className="mr-auto text-sm font-semibold">片段 {data.order} · 画面素材 <span className="ml-1 rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">{materials.length}</span></span>
         <Button variant="ghost" size="sm" className={`bg-row-selected text-primary hover:bg-primary/15 hover:text-primary ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!actions.associate.enabled} title={actions.associate.reason} aria-label={`为片段 ${data.order} 添加画面素材`} onClick={event => associate(data.id, event.currentTarget)}><PlusIcon aria-hidden />添加</Button>
-        <Button variant="ghost" size="sm" className="size-8 p-0 text-muted-foreground" aria-label="关闭素材面板" onClick={() => toggleTray(data.id)}><Cross2Icon aria-hidden /></Button>
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="关闭素材面板" title="关闭素材面板（Esc）" onClick={() => toggleTray(data.id)}><Cross2Icon aria-hidden className="size-5" /></Button>
       </div>
       <div className="grid min-w-0 scroll-mt-14 grid-cols-2 gap-3 p-3 max-[361px]:grid-cols-1 [&_button]:scroll-mt-14" tabIndex={0} aria-label="本句素材列表">
         {!materials.length && <span className="col-span-full flex flex-col items-center gap-2 py-4 text-center text-sm text-muted-foreground [@media(max-height:420px)]:py-1"><ImageIcon aria-hidden className="size-6 [@media(max-height:420px)]:hidden" /><strong className="font-medium text-foreground">本句暂无素材</strong>点击「添加」，选择项目素材或导入本地图片、视频。</span>}

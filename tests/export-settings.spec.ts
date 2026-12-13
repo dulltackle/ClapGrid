@@ -6,6 +6,27 @@ import { basename, join } from 'node:path';
 import { startService } from '../src/service/server.js';
 import { importStyle, setProjectStyle } from '../src/shared/client.js';
 
+test('小窗口的编辑入口始终可见，进入编辑和自动保存后能继续操作选择器', async ({ page, project }) => {
+  await page.setViewportSize({ width: 320, height: 300 });
+  await page.goto(project.url);
+  await page.getByRole('button', { name: '更多', exact: true }).click();
+  await page.getByRole('button', { name: '导出设置' }).click();
+  const dialog = page.getByRole('dialog');
+  const edit = dialog.getByRole('button', { name: '编辑设置' });
+  await expect(edit).toBeInViewport({ ratio: 1 });
+  await edit.press('Enter');
+  const codec = dialog.getByLabel('导出编码');
+  await expect(codec).toBeFocused();
+  await expect(codec).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Tab');
+  const fps = dialog.getByLabel('导出帧率');
+  await expect(fps).toBeFocused();
+  await fps.press('ArrowDown');
+  await expect(dialog.getByRole('status')).toHaveText('已保存');
+  await expect(fps).toBeFocused();
+  await expect(dialog.getByRole('status')).toBeInViewport({ ratio: 1 });
+});
+
 test('导出设置查看不占修改权，原生选择器自动保存并在重开保留', async ({ page, project }) => {
   await project.seed(['A']); await page.goto(project.url);
   await page.getByRole('button', { name: '更多', exact: true }).click();

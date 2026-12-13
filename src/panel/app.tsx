@@ -465,8 +465,9 @@ export function App() {
     focusReturns.close(returnFocus.current.video, () => setAssetRename(null));
     void editing.cancel('segments');
   };
+  const canRename = assetRename && assetRename.name.trim() !== '' && assetRename.name.trim() !== assetRename.asset.name;
   const saveAssetRename = () => {
-    if (!assetRename || !assetRename.name.trim()) return;
+    if (!canRename) return;
     const draft = assetRename;
     setRenameError('');
     void editing.save('segments', { acquire: true }, async (token, action) => {
@@ -674,13 +675,18 @@ export function App() {
   const actionReason = disabled ? (segmentDetail.acquiring ? '正在取得修改权' : composing ? '正在输入法选词' : lock || (serviceConnectionError ? '服务连接已断开' : !status || !speech ? '正在连接项目' : '请先结束编辑或等待项目解除占用')) : '';
   const scriptLock = segmentDetail.canStart() ? '' : actionReason || lock || '暂不能编辑文案';
   const actionsFor = (segment: Segment) => segmentActions({ segment, segments: status?.snapshot.segments ?? [], checkedIds: selectedIds, speech, reason: actionReason, draftText: segmentDetail.draft?.id === segment.id ? segmentDetail.draft.text : undefined });
+  const pauseInput = useRef<HTMLInputElement>(null);
   const closePause = () => focusReturns.close(returnFocus.current.pause, () => setPauseEditor(null));
   const savePause = () => {
     if (!pauseEditor || disabled) return;
     const draft = pauseEditor;
     const value = draft.value.trim();
     const seconds = pauseSecondsSchema.safeParse(/^[+-]?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(value) ? Number(value) : NaN);
-    if (!seconds.success) { setPauseEditor({ ...draft, error: seconds.error.issues[0]?.message }); return; }
+    if (!seconds.success) {
+      setPauseEditor({ ...draft, error: seconds.error.issues[0]?.message });
+      pauseInput.current?.select();
+      return;
+    }
     void segmentDetail.perform(savedTarget => editing.save('segments', { acquire: true }, async (token, action) => {
       const result = await modifyUserBatch(panelServiceUrl(), { changes: [{ kind: 'pause', expected: savedTarget(draft.expected), seconds: seconds.data }] }, token, action.signal);
       action.apply(() => setStatus(result.status));
@@ -839,7 +845,7 @@ export function App() {
       error={operationErrors.voice} onChange={voice => { void changeVoice(voice); }}
       onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
     {detail === 'tasks' && <DetailPanel title="任务记录" closeLabel="关闭任务记录" className="w-[600px]" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
-      <div className="-mx-1 min-h-20 space-y-4 overflow-y-auto overscroll-contain p-1">
+      <div className="space-y-4">
         <TaskDetails progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks} visualPreviews={visualPreviews}
           segments={segments} cancel={id => { void exports.run(id); }} cancelBusy={exports.busy}
           errors={[operationErrors.speech, exports.operationError, exports.connectionError].filter((message): message is string => !!message)}
@@ -860,36 +866,51 @@ export function App() {
       </AlertDialogContent>
     </AlertDialog>
     {audioHistory && <AudioHistoryPanel segmentId={audioHistory} order={historySegment?.order} speech={speech} retry={trigger => requestSpeech(audioHistory, trigger)} retryReason={historySegment ? actionsFor(historySegment).generate.reason : '片段已删除'} onClose={() => focusReturns.close(returnFocus.current.history, () => setAudioHistory(null))} restoreFocus={returnFocus.current.history} />}
-    {pauseEditor && <DetailPanel title="开口前停顿" className="w-[400px]" description={`片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} closeDisabled={segmentEditingBusy} onClose={closePause} restoreFocus={returnFocus.current.pause}>
-      <form className="flex flex-col gap-3" onSubmit={event => { event.preventDefault(); savePause(); }}>
-        <label className="flex flex-col gap-1">停顿秒数<Input autoFocus inputMode="decimal" value={pauseEditor.value} disabled={disabled} aria-invalid={!!pauseEditor.error} aria-describedby={pauseEditor.error ? 'pause-error' : undefined} onChange={event => setPauseEditor({ ...pauseEditor, value: event.target.value, error: undefined })} /></label>
+    {pauseEditor && <DetailPanel title="开口前停顿" className="w-[400px]" description={`片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} closeDisabled={segmentEditingBusy} onClose={closePause} restoreFocus={returnFocus.current.pause}
+      footer={<>
+        <Button variant="outline" disabled={segmentEditingBusy} onClick={closePause}>取消</Button>
+        <Button type="submit" form="pause-form" disabled={disabled}>保存</Button>
+      </>}>
+      <form id="pause-form" className="flex flex-col gap-2" onSubmit={event => { event.preventDefault(); savePause(); }}>
+        <label className="flex flex-col gap-1">停顿秒数<Input ref={pauseInput} autoFocus onFocus={event => event.currentTarget.select()} inputMode="decimal" value={pauseEditor.value} disabled={disabled} aria-invalid={!!pauseEditor.error} aria-describedby={pauseEditor.error ? 'pause-error' : undefined} onChange={event => setPauseEditor({ ...pauseEditor, value: event.target.value, error: undefined })} /></label>
         {pauseEditor.error && <p id="pause-error" role="alert" className="m-0 text-xs text-destructive">{pauseEditor.error}</p>}
-        <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={segmentEditingBusy} onClick={closePause}>取消</Button><Button type="submit" disabled={disabled}>保存</Button></div>
       </form>
     </DetailPanel>}
-    {assetRename && <DetailPanel title="重命名素材" className="w-[440px]" restoreWithinLayer closeDisabled={editState.busy} onClose={cancelAssetRename} restoreFocus={returnFocus.current.video}>
-      <label className="flex min-w-0 flex-col gap-1">素材名称<Input autoFocus aria-label="素材名称" maxLength={255} aria-invalid={!!renameError} aria-describedby={renameError ? 'rename-error' : undefined} value={assetRename.name} disabled={editState.busy} onChange={event => setAssetRename(current => current && { ...current, name: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); saveAssetRename(); } }} /></label>
-      <p className="m-0 text-xs text-muted-foreground">修改项目中的素材名称，所有引用此素材的片段同步更新。</p>
+    {assetRename && <DetailPanel title="重命名素材" className="w-[440px]" restoreWithinLayer closeDisabled={editState.busy} onClose={cancelAssetRename} restoreFocus={returnFocus.current.video}
+      footer={<>
+        <Button variant="outline" disabled={editState.busy} onClick={cancelAssetRename}>取消</Button>
+        <Button disabled={editState.busy || !canRename} onClick={saveAssetRename}>{editState.busy ? '正在保存…' : '保存名称'}</Button>
+      </>}>
+      <label className="flex min-w-0 flex-col gap-1">素材名称<Input autoFocus aria-label="素材名称" maxLength={255} aria-invalid={!!renameError} aria-describedby={renameError ? 'rename-error' : undefined} value={assetRename.name} disabled={editState.busy}
+        onFocus={event => {
+          const input = event.currentTarget;
+          const dot = input.value.lastIndexOf('.');
+          input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
+        }}
+        onChange={event => setAssetRename({ ...assetRename, name: event.target.value })}
+        onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); saveAssetRename(); } }} /></label>
       {renameError && <p id="rename-error" role="alert" className="m-0 text-xs text-destructive">{renameError}</p>}
-      <div className="flex justify-end gap-2"><Button variant="outline" disabled={editState.busy} onClick={cancelAssetRename}>取消</Button><Button disabled={editState.busy || !assetRename.name.trim()} onClick={saveAssetRename}>{editState.busy ? '正在保存…' : '保存名称'}</Button></div>
+      <p className="m-0 text-xs text-muted-foreground">所有引用此素材的片段都会同步更新名称。</p>
     </DetailPanel>}
-    {videoEditor && <DetailPanel title="添加画面素材" description={`片段 ${videoEditor.segment.order} · 选择项目素材或填写本地文件路径。`} restoreWithinLayer className="w-[520px]" onClose={cancelVideo} restoreFocus={returnFocus.current.video}>
-      <label className="flex min-w-0 flex-col gap-1">从项目素材选取
-        <NativeSelect aria-label="项目素材" value={videoEditor.assetId} disabled={editState.busy || !availableAssets?.length}
-          onChange={event => setVideoEditor({ ...videoEditor, assetId: event.target.value, sourcePath: '' })}>
-          <option value="">{availableAssets?.length ? '请选择素材' : '暂无可添加的项目素材'}</option>
-          {availableAssets?.map(asset => <option key={asset.id} value={asset.id}>{asset.kind === 'image' ? '图片' : '视频'} · {asset.name}</option>)}
-        </NativeSelect>
-      </label>
-      <label className="flex min-w-0 flex-col gap-1">从本地添加图片或视频
-        <Input aria-label="本地素材绝对路径" value={videoEditor.sourcePath} disabled={editState.busy}
-          onChange={event => setVideoEditor({ ...videoEditor, sourcePath: event.target.value, assetId: '' })} placeholder="粘贴 PNG、JPEG 或视频的完整路径" />
-      </label>
-      <p className="text-xs text-muted-foreground">只复制指定文件，保留原件。素材的出现时间和位置由 Codex 编排。</p>
-      <div className="flex flex-wrap justify-end gap-2">
+    {videoEditor && <DetailPanel title="添加画面素材" description={`片段 ${videoEditor.segment.order} · ${availableAssets?.length ? '选择项目素材或填写本地文件路径。' : '填写本地文件路径。'}`} restoreWithinLayer className="w-[520px]" onClose={cancelVideo} restoreFocus={returnFocus.current.video}
+      footer={<>
         <Button variant="outline" onClick={cancelVideo}>取消</Button>
-        <Button disabled={editState.busy || (!videoEditor.sourcePath.trim() && !videoEditor.assetId)} onClick={() => { void saveVideo(); }}>{editState.busy ? '正在处理…' : '加入本句'}</Button>
-      </div>
+        <Button type="submit" form="material-form" disabled={editState.busy || (!videoEditor.sourcePath.trim() && !videoEditor.assetId)}>{editState.busy ? '正在处理…' : '加入本句'}</Button>
+      </>}>
+      <form id="material-form" className="flex min-w-0 flex-col gap-3" onSubmit={event => { event.preventDefault(); void saveVideo(); }}>
+        {!!availableAssets?.length && <label className="flex min-w-0 flex-col gap-1">从项目素材选取
+          <NativeSelect aria-label="项目素材" value={videoEditor.assetId} disabled={editState.busy}
+            onChange={event => setVideoEditor({ ...videoEditor, assetId: event.target.value, sourcePath: '' })}>
+            <option value="">请选择素材</option>
+            {availableAssets.map(asset => <option key={asset.id} value={asset.id}>{asset.kind === 'image' ? '图片' : '视频'} · {asset.name}</option>)}
+          </NativeSelect>
+        </label>}
+        <label className="flex min-w-0 flex-col gap-1">从本地添加图片或视频
+          <Input aria-label="本地素材绝对路径" value={videoEditor.sourcePath} disabled={editState.busy}
+            onChange={event => setVideoEditor({ ...videoEditor, sourcePath: event.target.value, assetId: '' })} placeholder="粘贴 PNG、JPEG 或视频的完整路径" />
+        </label>
+        <p className="text-xs text-muted-foreground">只复制指定文件，保留原件。素材的出现时间和位置由 Codex 编排。</p>
+      </form>
     </DetailPanel>}
     {preview && <DetailPanel title={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} label={previewAsset?.kind === 'image' ? '图片原件' : '视频原件'} restoreWithinLayer closeLabel="关闭预览" closeRef={previewClose} description={previewAsset?.name} className="w-[840px] max-h-[90dvh]" onClose={() => focusReturns.close(returnFocus.current.preview, () => setPreview(null))} restoreFocus={returnFocus.current.preview}>
       {previewAsset?.kind === 'image'

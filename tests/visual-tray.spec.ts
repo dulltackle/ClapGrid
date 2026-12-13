@@ -67,6 +67,9 @@ for (const viewport of [{ width: 780, height: 579 }, { width: 420, height: 360 }
   await expect(thumbnailEntry.locator('img')).toBeVisible();
   await expect.poll(() => thumbnailEntry.locator('img').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await page.getByRole('button', { name: '重命名素材 透明角色.png', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存名称' })).toBeDisabled();
+  await page.keyboard.type('new');
+  await expect(page.getByLabel('素材名称', { exact: true })).toHaveValue('new.png');
   await page.getByLabel('素材名称', { exact: true }).fill('');
   await expect(page.getByRole('button', { name: '保存名称', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: '取消', exact: true }).click();

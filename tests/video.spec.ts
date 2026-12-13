@@ -2,6 +2,29 @@ import { test, expect } from './helpers/media-project.js';
 import { holdRequest, holdResponse } from './helpers/response-gate.js';
 import { importVideo } from '../src/shared/client.js';
 
+test('窄屏没有可选项目素材时直接给出路径输入框，操作不随内容滚走', async ({ page, project }) => {
+  await page.setViewportSize({ width: 320, height: 260 });
+  await project.seed(['本地素材']);
+  await page.goto(project.url);
+  const tray = page.getByRole('button', { name: /片段 1 画面素材/ });
+  await tray.click();
+  const add = page.getByRole('button', { name: '为片段 1 添加画面素材' });
+  await add.click();
+  const dialog = page.getByRole('dialog', { name: '添加画面素材' });
+  await expect(dialog.getByLabel('项目素材', { exact: true })).toHaveCount(0);
+  const path = dialog.getByLabel('本地素材绝对路径');
+  await expect(path).toBeInViewport({ ratio: 1 });
+  const submit = dialog.getByRole('button', { name: '加入本句' });
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await path.fill('   ');
+  await path.press('Enter');
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(add).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(tray).toBeFocused();
+});
+
 test('选取项目素材与填写本地路径互斥，清空后不能误加原先选择的素材', async ({ page, project, mediaFiles }) => {
   await project.seed(['选择素材']);
   const { asset } = await importVideo(project.url, mediaFiles.video);
@@ -29,7 +52,8 @@ for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360
   await page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true }).click();
   await expect(page.getByRole('button', { name: '加入本句', exact: true })).toBeDisabled();
   await page.getByLabel('本地素材绝对路径', { exact: true }).fill(mediaFiles.video);
-  await page.getByRole('button', { name: '加入本句', exact: true }).click();
+  if (viewport.width === 420) await page.getByLabel('本地素材绝对路径', { exact: true }).press('Enter');
+  else await page.getByRole('button', { name: '加入本句', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '添加画面素材', exact: true })).toHaveCount(0);
   const asset = (await project.status()).snapshot.assets[0]!;
   expect(asset.duration).toBeCloseTo(4, 1);
