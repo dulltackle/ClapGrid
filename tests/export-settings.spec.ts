@@ -13,6 +13,9 @@ test('小窗口的编辑入口始终可见，进入编辑和自动保存后能�
   await page.getByRole('button', { name: '导出设置' }).click();
   const dialog = page.getByRole('dialog');
   const edit = dialog.getByRole('button', { name: '编辑设置' });
+  const status = dialog.getByRole('status');
+  await expect(status).toHaveText('设置按项目自动保存');
+  expect(await status.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
   await expect(edit).toBeInViewport({ ratio: 1 });
   await edit.press('Enter');
   const codec = dialog.getByLabel('导出编码');
@@ -22,9 +25,9 @@ test('小窗口的编辑入口始终可见，进入编辑和自动保存后能�
   const fps = dialog.getByLabel('导出帧率');
   await expect(fps).toBeFocused();
   await fps.press('ArrowDown');
-  await expect(dialog.getByRole('status')).toHaveText('已保存');
+  await expect(status).toHaveText('已保存');
   await expect(fps).toBeFocused();
-  await expect(dialog.getByRole('status')).toBeInViewport({ ratio: 1 });
+  await expect(status).toBeInViewport({ ratio: 1 });
 });
 
 test('导出设置查看不占修改权，原生选择器自动保存并在重开保留', async ({ page, project }) => {

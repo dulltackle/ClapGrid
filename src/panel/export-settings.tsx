@@ -66,7 +66,7 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
     titleExtra={<span className="rounded-md bg-row-selected px-2 py-1 text-xs font-medium text-primary">MP4 · 1920 × 1080 · 16:9</span>}
     description="下一次导出采用当前设置。修改设置不会生成配音或更改已有成片。"
     footer={<>
-      <p className={`mr-auto min-w-0 flex-1 max-h-[20dvh] overflow-y-auto text-xs ${message === '已保存' ? 'text-ok' : message.includes('失败') || message.includes('断开') ? 'text-destructive' : 'text-muted-foreground'}`} role="status">{message}</p>
+      <p className={`mr-auto min-w-0 flex-1 max-h-[20dvh] overflow-y-auto text-xs leading-5 ${message === '已保存' ? 'text-ok' : message.includes('失败') || message.includes('断开') ? 'text-destructive' : 'text-muted-foreground'}`} role="status">{message}</p>
       {mode === 'view' && <Button disabled={!!editReason} onClick={() => { void edit(); }}>编辑设置</Button>}
     </>}>
     <div className="grid grid-cols-2 gap-3 max-[360px]:grid-cols-1"
@@ -80,13 +80,11 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
     </div>
     <div className="flex min-w-0 flex-col items-start gap-2 rounded-lg bg-muted p-3">
       <p className="m-0 font-medium">{music ? `背景乐 ${music.name}` : '未设置背景乐'} <span className="text-xs font-normal text-muted-foreground">· 仅用于全片导出</span></p>
-      <label className="flex w-full flex-col gap-1">选择背景乐文件
-        <Input type="file" accept="audio/*,.m4a,.mkv,.webm" disabled={disabled} onChange={event => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) void saveMusic(file);
-        }} />
-      </label>
+      <Input type="file" aria-label="选择背景乐文件" accept="audio/*,.m4a,.mkv,.webm" disabled={disabled} onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) void saveMusic(file);
+      }} />
       {music && <Button variant="outline" className="text-destructive hover:bg-error-surface hover:text-destructive" size="sm" disabled={disabled} onClick={() => { void saveMusic(null); }}>移除背景乐</Button>}
     </div>
     <p className={status.snapshot.projectStyle ? 'text-muted-foreground' : 'rounded-md bg-warning-surface px-3 py-2 text-warning'}>{status.snapshot.projectStyle ? `项目风格 ${status.snapshot.projectStyle.id} · ${status.snapshot.projectStyle.version}` : '未设置项目风格，暂不能导出'}</p>
