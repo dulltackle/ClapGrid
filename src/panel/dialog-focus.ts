@@ -90,7 +90,14 @@ export function segmentFocusCoordinator(grid: Grid, fallback: { search: ElementR
       const previousFocus = closingIntent ? closingFocus : document.activeElement;
       let frame = 0;
       let finished = false;
-      const finish = () => { finished = true; if (frame) cancelAnimationFrame(frame); if (pending === finish) pending = undefined; };
+      let waiting: MutationObserver | undefined;
+      const finish = () => {
+        finished = true;
+        if (frame) cancelAnimationFrame(frame);
+        waiting?.disconnect();
+        origin.parent?.removeEventListener('blur', finish);
+        if (pending === finish) pending = undefined;
+      };
       pending = finish;
       stop = finish;
       const valid = () => !finished && epoch === current;
@@ -117,7 +124,18 @@ export function segmentFocusCoordinator(grid: Grid, fallback: { search: ElementR
           finish(); return;
         }
         if (origin.parent && available(origin.parent)) {
-          if (!focus(origin.trigger)) focus(origin.parent);
+          // 释放修改权后，表格可能晚于弹窗卸载才启用入口。仅在焦点仍留在父层时交还。
+          const { trigger, parent } = origin;
+          if (!focus(trigger) && focus(parent) && trigger?.matches(':disabled') && parent.contains(trigger)) {
+            waiting = new MutationObserver(() => {
+              const restoreTrigger = valid() && document.activeElement === parent && !layers().length;
+              finish();
+              if (restoreTrigger) focus(trigger);
+            });
+            waiting.observe(trigger, { attributeFilter: ['disabled'] });
+            parent.addEventListener('blur', finish);
+            return;
+          }
           finish(); return;
         }
         if (!origin.id && focus(origin.trigger)) { finish(); return; }

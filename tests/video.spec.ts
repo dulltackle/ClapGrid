@@ -123,6 +123,29 @@ test('导入明确失败释放修改权，已提交导入取消后迟到响应�
   expect(snapshot.segments[0]!.materials).toBeUndefined();
 });
 
+for (const move of [false, true]) test(`取消添加画面素材后，状态刷新时${move ? '保留 Tab 移动后的焦点' : '恢复添加入口焦点'}`, async ({ page, project }) => {
+  await project.seed(['A']);
+  await page.goto(project.url);
+  await page.getByRole('button', { name: /片段 1 画面素材/ }).click();
+  const trigger = page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '添加画面素材', exact: true });
+  await expect(dialog).toBeFocused();
+  const close = page.getByRole('button', { name: '关闭素材面板', exact: true });
+  const gate = await holdResponse(page, '/api/status');
+  try {
+    await page.keyboard.press('Escape');
+    await gate.received;
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeDisabled();
+    await expect(page.getByRole('dialog', { name: '片段 1 素材面板' })).toBeFocused();
+    if (move) { await page.keyboard.press('Tab'); await expect(close).toBeFocused(); }
+  } finally { gate.release(); }
+  await gate.delivered;
+  await expect(trigger).toBeEnabled();
+  await expect(move ? close : trigger).toBeFocused();
+});
+
 test('离开面板期间断线关闭关联子层，返回不补执行旧恢复', async ({ page, project, mediaFiles }) => {
   const [id] = await project.seed(['A']); await importVideo(project.url, mediaFiles.video);
   await page.goto(project.url);
