@@ -752,6 +752,7 @@ export function App() {
   useEffect(() => {
     const viewport = gridElement.current?.querySelector<HTMLElement>('.ag-grid-viewport');
     if (!viewport) return;
+    const scrollbar = gridElement.current?.querySelector<HTMLElement>('.ag-body-vertical-scroll-viewport');
     // 宿主隐藏面板时可能短暂放大视口。只还原浏览器压到表尾的滚动量，用户滚动后不再还原。
     let top = viewport.scrollTop;
     let clamped: number | undefined;
@@ -763,6 +764,10 @@ export function App() {
     const resize = () => {
       const limit = viewport.scrollHeight - viewport.clientHeight;
       if (viewport.scrollTop === clamped) viewport.scrollTop = top;
+      // 同一帧内连续缩放时，AG Grid 的独立滚动条可能稍后把旧上限写回已恢复的表尾。
+      if (scrollbar && top === limit && viewport.scrollTop === top && scrollbar.scrollTop < top) {
+        scrollbar.scrollTop = top;
+      }
       clamped = limit < top && viewport.scrollTop === limit ? limit : undefined;
     };
     viewport.addEventListener('scroll', remember);
