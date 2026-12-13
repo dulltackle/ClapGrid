@@ -28,6 +28,34 @@ test('组件缺失时检查返回可重试的明确错误，不尝试启动服�
   assert.match(result.stderr, /install/);
 });
 
+test('Linux open 自检一次后进入启动，缺组件只提示另行安装', async ({ command, createDirectory }) => {
+  const root = createDirectory(join(tmpdir(), 'clapgrid-open-'));
+  const env = { ...process.env, PATH: root, CLAPGRID_RUNTIME_HOME: root };
+  const missing = await command('/bin/bash', [script, 'open'], { env, encoding: 'utf8' });
+  assert.equal(missing.status, 10);
+  assert.match(missing.stderr, /未启动服务.*install/);
+  assert.deepEqual(readdirSync(root), []);
+  const probe = (file: string, body: string) => writeFileSync(join(root, file), `#!/bin/bash
+echo "${file} $*" >> "$CLAPGRID_RUNTIME_HOME/calls"
+${body}\n`, { mode: 0o755 });
+  probe('node', 'if [[ $1 == */runtime.js ]]; then echo "$2"; fi');
+  probe('ffmpeg', 'if [[ $2 == -encoders ]]; then echo " libx264 mpeg4 libvpx libvorbis ffv1 aac "; else echo " font <string>"; fi');
+  probe('ffprobe', 'exit 0');
+  probe('fc-list', 'echo Noto');
+  probe('chrome-headless-shell', 'echo "Google Chrome for Testing 156.0.8078.4"');
+  const result = await command('/bin/bash', [script, 'open'], { env: { ...env, CLAPGRID_HEADLESS_SHELL: '' }, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'open');
+  const calls = readFileSync(join(root, 'calls'), 'utf8').split('\n');
+  for (const name of ['ffmpeg -hide_banner -encoders', 'ffprobe -version', 'chrome-headless-shell --version']) {
+    assert.equal(calls.filter(line => line === name).length, 1, name);
+  }
+  writeFileSync(join(root, 'calls'), '');
+  const mcp = await command('/bin/bash', [script, 'mcp'], { env, encoding: 'utf8' });
+  assert.equal(mcp.status, 0);
+  assert.doesNotMatch(readFileSync(join(root, 'calls'), 'utf8'), /ffmpeg|ffprobe|fc-list|chrome-headless-shell/);
+});
+
 test('安装基础工具缺失时说明原因与重试方式，恢复组件后重试成功', async ({ command, createDirectory, skip, annotate }) => {
   const t = { command };
   if (!supported) skip('安装组件验证需要 glibc x86_64/aarch64 Linux');

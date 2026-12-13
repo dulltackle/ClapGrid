@@ -34,17 +34,17 @@ const digestText = async (text: string) => {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 };
 
-export function useSegmentInteraction({ editing, status, accept, acceptSpeech, canEdit, connectionError, failed, navigation, focus, grid }: {
+export function useSegmentInteraction({ editing, status, accept, acceptSpeech, canEdit, connectionError, bindingUnavailable, failed, navigation, focus, grid }: {
   editing: ProjectEditing; status: ServiceStatus | undefined; accept: (status: ServiceStatus) => void;
-  acceptSpeech: (speech: SpeechStatus) => void; connectionError?: Error;
+  acceptSpeech: (speech: SpeechStatus) => void; connectionError?: Error; bindingUnavailable: boolean;
   canEdit: () => boolean; grid: () => GridApi<Segment> | null; failed: (error: Error) => void;
   navigation: SegmentNavigation; focus: ReturnType<typeof segmentFocusCoordinator>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const current = useRef(draft);
   const update = (value: Draft | null) => { current.current = value; setDraft(value); };
-  const latest = useRef({ accept, status, canEdit });
-  latest.current = { accept, status, canEdit };
+  const latest = useRef({ accept, status, canEdit, bindingUnavailable });
+  latest.current = { accept, status, canEdit, bindingUnavailable };
   const ownedSnapshot = useRef<ServiceStatus | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [finishing, setFinishing] = useState(false);
@@ -218,6 +218,7 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
   };
 
   const write = async (value: Draft, retain: boolean, handoff?: { id: string; baseHash: string }) => {
+    if (latest.current.bindingUnavailable) return;
     let result: ServiceStatus | undefined;
     await editing.save('segments', { retain }, async (token, action) => {
       const next = await saveSegment(panelServiceUrl(), { id: value.id, text: value.text }, token, handoff);
@@ -259,7 +260,7 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
   };
   const requestSave = (move?: Move) => {
     const value = current.current;
-    if (!value || value.composing || value.phase === 'blocked' || actionRunning.current) return;
+    if (!value || value.composing || value.phase === 'blocked' || actionRunning.current || latest.current.bindingUnavailable) return;
     if (writing.current) { if (move && pending.current) pending.current = { move }; return; }
     if (!dirtyDraft(value)) { if (move) void leaveClean(value, move); return; }
     pending.current = { move };

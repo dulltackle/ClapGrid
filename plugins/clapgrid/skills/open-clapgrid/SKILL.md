@@ -39,24 +39,44 @@ description: 打开当前本地工作空间固定项目的 ClapGrid 口播片段
 
 用户明确要求迁入旧项目时，先走下方完整流程的迁入步骤。其他打开请求首先调用实际宿主的 `clapgrid_prepare_panel`，无需先执行 shell 检查或读取 Linux 准备流程。
 
-- `state: ready`：工具已核对当前聊天、工作空间、项目、服务实例和已加载插件版本。直接用返回的完整 `url` 调用 `open_in_codex`（`placement: right`，`target.type: browser`），保留 `/binding/…` 路径。实际读到表格或用户确认后，简短报告已打开。日常重开到此结束，无需重复组件检查、`workspace-status`、`clapgrid_status`。
-- `state: needs-start`：只有此结果表示明确离线；使用返回的 workspace/thread 进入下方完整流程。
+- `state: ready`：用返回的完整 `url`、`threadId`、`project.id` 和 `instanceId` 直接进入「定位右侧表格」。不再检查组件或调用 `workspace-status`、`clapgrid_status`。
+- `state: needs-start`：只有此结果表示明确离线。使用返回的 `workspace` 和 `threadId` 执行下方启动流程。
 - 工具错误：按具体原因处理过期插件、版本不一致或身份异常，停止快速路径；不以异常为由自动启动或更换服务。
 - 工具未加载：重载插件；组件缺失导致 MCP 无法加载时读取 Linux 准备流程。不得用命令行模拟 MCP 成功。
 
-仅在插件更新交付、用户要求诊断或面板显示版本/连接异常时，执行完整版本核对。快速重开不替代仓库 `docs/agents/plugin-delivery.md` 的更新验收。
+同一聊天、同一工作空间已有打开请求在进行时，合并后续请求，共用原来的启动、面板请求和等待截止时间。只读宿主查询临时断开由入口内部最多重试一次，外层不重复执行命令。报告失败环节及已知原因。
 
 ## 首次打开或明确离线
 
 1. 从当前宿主上下文取得本地工作空间根目录和当前聊天 ID（本地执行环境的 `CODEX_THREAD_ID`）。没有本地工作空间时提示先选择或创建工作空间，停止打开；不使用插件目录、临时目录或上次项目。不可让用户另选 ClapGrid 项目目录或端口。
 2. 用户明确要求从旧项目迁入时，在首次 open 前读取并完成[显式迁入流程](references/import.md)，取得成功结果后继续日常打开；目标已存在时遵循拒绝结果。
-3. Linux 读取 [组件准备流程](references/linux.md)，完成 check。其他系统检查 Node.js 至少 22.13 及 FFmpeg/ffprobe。宿主必须能运行 `codex app-server --stdio` 并读取本聊天；不能核对时停止。Linux 下本文所有 `node <插件根目录>/dist/runtime.js <操作>` 均使用 `bash <插件根目录>/scripts/runtime-linux.sh <操作>`。
-4. 经宿主执行审批运行 `node <插件根目录>/dist/runtime.js open --workspace <宿主工作空间绝对路径> --thread <当前聊天ID>`。它会核对宿主当前目录，在固定 `clapgrid/` 子目录创建或恢复项目，并自动发现或启动服务；服务端口无需配置。审批拒绝时报告拒绝原因并停止，不更换路径绕过拒绝。启动未确认时检查日志，不自动重复启动。若提示插件过期，先重载宿主插件；若提示服务版本不一致，执行项目仓库的插件更新流程，保留运行任务，不把旧服务在线当作新版已打开。
-5. 在独立调用中执行 `workspace-status`，使用相同 workspace/thread 参数。只有它返回成功才声明在线；核对返回的 workspace、snapshot.project.directory、项目 ID 和 instanceId。数据库、素材、配音及成片保存在该工作空间的 `clapgrid/` 中。
-6. 使用 `open_in_codex`，`placement: right`、`target.type: browser`，URL 为刚核对的完整 `url`（保留 `/binding/…` 路径）。返回 queued 时继续检查内置浏览器；只有实际读到表格或用户确认看到才算打开成功。
-7. 调用实际加载的 `clapgrid_status`，核对它的项目 ID、项目目录及 instanceId 与面板一致，同时比较 `clapgrid_host_context.buildIdentity`、状态的 `buildIdentity` 和实际页面中 `window.__clapgridBuildIdentity` 的版本指纹。版本缺失或不一致时报告未验证／需更新，不宣称已更新可用。业务 MCP 自动读取请求中的宿主聊天身份并发现当前工作空间服务；不得配置 `CLAPGRID_SERVICE_URL`。工具未加载时说明需重载插件，不能以命令行协议测试代替实际宿主验证。
+3. Linux 经宿主执行审批直接运行 `bash <插件根目录>/scripts/runtime-linux.sh open --workspace <宿主工作空间绝对路径> --thread <当前聊天ID>`。一次调用完成组件检查、发现或启动服务、核对绑定和就绪状态，不单跑 `check`。只有退出 10 明确未启动时才按[组件准备流程](references/linux.md)另行审批安装，安装成功再单独审批启动。其他系统检查 Node.js 至少 22.13 及 FFmpeg/ffprobe，将脚本入口替换为 `node <插件根目录>/dist/runtime.js`。
+4. 审批拒绝、身份异常、版本不符或启动未确认时停止，保留运行任务，不绕过审批或自动重新启动。成功时核对返回的 `workspace`、`threadId`、`snapshot.project.directory`（工作空间下的 `clapgrid/`）、`snapshot.project.id`、`instanceId` 和已知 `buildIdentity`。用完整 `url` 进入下方流程。独立 `workspace-status` 与实际 `clapgrid_status`、`clapgrid_host_context`、面板指纹核对保留给诊断和仓库 `docs/agents/plugin-delivery.md` 的更新验收。不得配置 `CLAPGRID_SERVICE_URL`。
 
-打开不发起配音、导出或片段写入。关闭面板或 MCP 不终止已受理任务；重开先查询，不重发制作请求。宿主工作空间改变后，关闭旧面板并重新执行打开流程；旧项目后台任务继续，旧面板业务请求会因工作空间不符而拒绝。身份无法核对、地址复用或断线时停止操作，不自动重试制作。
+## 定位右侧表格
+
+1. 在当前聊天连接 `iab = await cua.getBrowser({ id: "iab" })`，用 `cua.listTabs({ browser: "iab" })` 查找完整 `url` 相同的标签页，保留整个 `/binding/…`，不能只比端口、标题或项目。已有一页时原地聚焦；多页时只选 `iab.tabs.selected()` 返回的活动匹配页。无法确定时提示用户选择，停止，不新开、不关闭、不合并草稿或勾选。用 `open_in_codex` 的 `placement: "right"`、`target: { type: "browser", tabId: providerTabId }` 聚焦，已在右侧可见且活动时省去聚焦。缺少 `providerTabId` 时不以 URL 替代。不要向有效页传 URL、导航、刷新、滚动或点击表格。
+2. 未匹配时先看本聊天是否已有相同绑定的待确认请求，包括上次超时的请求。有则只观察迟到的标签页。没有时检查本聊天旧绑定页（路径以 `/binding/<threadId>.` 开头，项目 ID 相同）。仅当旧绑定已失效、唯一且刚读到 `main[data-draft="false"]` 时，用该页公开的 `goto(url)` 导航到新绑定，再按原标签页标识聚焦。草稿存在、状态未知或无法安全复用时保留旧页供复制或放弃。不要向旧页提交改动。
+3. 确需新开时只提交一次 `open_in_codex`，参数为 `placement: "right"`、`target: { type: "browser", url }`。提交前在当前聊天记住绑定和截止时间。自首次面板请求起最多等 15 秒，`queued` 也只观察。用当前聊天的标签页列表找相同 URL，再通过 `cua.getTab` 读取；使用剩余时间等待下面的就绪条件。超时报告「右侧表格尚未确认打开」，保留待确认记录，不能推断请求取消，不补开浏览器。迟到的页出现后沿用原页。
+4. **成功条件**：右侧浏览器实际可见（`await (await iab.capabilities.get("visibility")).get()`）、活动标签页和完整地址匹配、页面可见，且该页 `main` 的 `data-project-id`、`data-instance-id` 与本次核对值一致。`data-clapgrid-table` 必须为 `rows`（视口内有口播片段）或 `empty`（成功读到空项目且空态可见）。用公开的 Playwright 定位器读取属性。任务锁和修改权占用允许只读查看。确认后清除待确认记录，按宿主规则用 `markDeliverable()` 保留交付页，简短报告已打开。
+5. `loading`、`rendering`、`connecting`、`disconnected`、`error`、仅有旧行或框架均不算成功。有效页临时断线时等待原页恢复，必要时用原页「重新连接勾选」重试一次，提示用户重新勾选。无法确认身份、可见性、版本或连接时说明具体缺口，停止操作。
+
+宿主提供会话级 `store` 和 `load` 时，第 3 步使用以下保护。以本次核对结果填入变量，完整绑定仅留在会话内，不写文件或日志。第 4 步成功后仅清除同一绑定的记录。会话重置后若聊天中仍有未确认请求，继续观察，不自动补发。
+
+```js
+const key = `clapgrid:opening:${threadId}:${projectId}`;
+const pending = load(key);
+if (pending?.url === url) {
+  text({ pending: true, deadline: pending.deadline });
+} else {
+  const deadline = Date.now() + 15000;
+  store(key, { url, deadline });
+  const reply = await tools.mcp__codex_app__open_in_codex({ placement: "right", target: { type: "browser", url } });
+  text({ deadline, error: !!reply.isError });
+}
+```
+
+打开不发起配音、导出或片段写入。关闭面板或 MCP 不终止已受理任务。工作空间改变后保留旧页，重新核对当前工作空间，不重发制作请求。
 
 用户要求退出服务时执行 `workspace-stop`，使用当前 workspace/thread 参数。有任务返回 `kept`，保持服务；仅用户明确选择“中断任务并退出”后加 `--interrupt`。`stopping` 仅表示已受理，继续查询至旧实例离线。普通 SIGTERM/SIGINT 也默认保持任务，不强制终止。恢复中断任务遵循现有清理与锁规则，不删除锁文件或媒体运行标记。
 
