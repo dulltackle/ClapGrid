@@ -1,5 +1,5 @@
 import { DragHandleDots2Icon, ImageIcon, PlusIcon, Cross2Icon, MinusIcon, EnterFullScreenIcon, TriangleRightIcon, Pencil1Icon, ReloadIcon, CrossCircledIcon, ExclamationTriangleIcon, MinusCircledIcon } from '@radix-ui/react-icons';
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { ICellRendererParams, IHeaderParams } from 'ag-grid-community';
 import { Button, Popover, PopoverTrigger, PopoverContent } from '@/components/ui/index.js';
 import { exportFileCleanedMessage, segmentMaterials } from '../shared/contracts.js';
@@ -20,11 +20,15 @@ type VisualProps = {
   associate: (id: string, trigger: HTMLElement) => void; unlink: (segment: Segment, index?: number) => void;
 };
 
-export function SegmentScriptCell({ data, query, activeId, editorFor, speechLock, api, node, eGridCell }:
+// AG Grid 异步刷新单元格参数，切行时编辑器必须随草稿同步移动才能接住首个按键。
+export const SegmentEditorContext = createContext<{ segmentId: string; editor: ReactNode } | null>(null);
+
+export function SegmentScriptCell({ data, query, activeId, speechLock, api, node, eGridCell }:
   Pick<ICellRendererParams<Segment>, 'data' | 'api' | 'node' | 'eGridCell'> & {
-    editorFor: (segment: Segment) => ReactNode; query: string; activeId: string | null; speechLock: string;
+    query: string; activeId: string | null; speechLock: string;
   }) {
-  const editor = data ? editorFor(data) : null;
+  const active = useContext(SegmentEditorContext);
+  const editor = active && active.segmentId === data?.id ? active.editor : null;
   const editing = !!editor;
   const editorBody = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

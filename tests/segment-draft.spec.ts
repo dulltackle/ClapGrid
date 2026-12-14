@@ -89,6 +89,24 @@ test('申请修改权期间查找保留焦点和草稿，不写入项目', async
   } finally { grant.release(); }
 });
 
+test('等待修改权时切行，点击返回时新行已能接收首个按键', async ({ page, project }) => {
+  const [a, b] = await project.seed(['A', 'B']);
+  const grant = await holdRequest(page, '/api/edit-session');
+  try {
+    await page.goto(project.url);
+    await page.locator(`[row-id="${a}"] [data-segment-script]`).click();
+    await grant.received;
+    await expect(page.locator(`[row-id="${a}"] textarea`)).toBeFocused();
+    const focused = await page.locator(`[row-id="${b}"] [data-segment-script]`).evaluate((element: HTMLElement) => {
+      element.click();
+      return document.querySelector('textarea:focus')?.closest('[row-id]')?.getAttribute('row-id');
+    });
+    expect(focused).toBe(b);
+    await page.keyboard.type('1');
+    await expect(page.locator(`[row-id="${b}"] textarea`)).toHaveValue('B1');
+  } finally { grant.release(); }
+});
+
 for (const action of ['直接切换', '改回后切换', '放弃'] as const) test(`旧申请迟到时${action}仍可立即完成`, async ({ page, project }) => {
   const [a, b] = await project.seed(['A', 'B']);
   const grant = await holdRequest(page, '/api/edit-session');
@@ -106,7 +124,7 @@ for (const action of ['直接切换', '改回后切换', '放弃'] as const) tes
       await expect(input).toHaveCount(0);
     } else {
       await script(b!).click();
-      await expect(input).toBeFocused();
+      await expect(page.locator(`[row-id="${b}"] textarea`)).toBeFocused();
       await page.keyboard.type(' first');
       await input.press('Shift+ArrowLeft');
     }
@@ -445,7 +463,7 @@ for (const deleted of [false, true]) test(`选词时${deleted ? '发现片段删
     await page.goto(project.url);
     await page.locator(`[row-id="${a}"] [data-segment-script]`).click(); await grant.received;
     if (!deleted) await page.locator(`[row-id="${b}"] [data-segment-script]`).click();
-    await expect(input).toBeFocused();
+    await expect(page.locator(`[row-id="${deleted ? a : b}"] textarea`)).toBeFocused();
     await cdp.send('Input.imeSetComposition', { text: 'shou', selectionStart: 4, selectionEnd: 4 });
     await expect(input).toHaveValue(deleted ? 'Ashou' : 'Bshou');
     if (deleted) {

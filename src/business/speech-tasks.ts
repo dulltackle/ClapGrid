@@ -136,6 +136,15 @@ export function speechTasks(db: DatabaseSync, mediaDirectory: string, runtime: S
     })();
   };
   return {
+    getPreviewSpeech(segments: Snapshot['segments']) {
+      const settings = voice();
+      const matches = inputMatcher(segments, settings);
+      const taskIds = new Map<string, string>();
+      for (const task of recordings()) {
+        if (matches(task)) taskIds.set(task.segmentId, task.id);
+      }
+      return { voice: settings, taskIds };
+    },
     getSpeechStatus(): SpeechStatus {
       const settings = voice(); const segments = snapshot().segments; const all = tasks();
       const matches = inputMatcher(segments, settings);
