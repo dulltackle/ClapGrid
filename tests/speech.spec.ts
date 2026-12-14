@@ -9,11 +9,18 @@ for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360
   await page.getByRole('button', { name: '更多', exact: true }).click(); await page.getByRole('button', { name: '声音设置', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '统一声音设置', exact: true });
   await expect(dialog).toBeFocused(); await expect(dialog).toContainText('已配置不代表服务已验证');
+  const configuration = dialog.getByText(/配置说明/);
+  const key = dialog.getByText('TOKENDANCE_KEY', { exact: true });
+  await expect(key).toBeHidden();
+  await configuration.click();
+  await expect(key).toBeVisible();
+  await configuration.click();
   const speaker = page.getByLabel('统一音色', { exact: true }); const rate = page.getByLabel('统一语速', { exact: true });
   await expect(speaker.locator('option')).toHaveCount(3); await expect(rate.locator('option')).toHaveCount(151);
   await speaker.focus(); await speaker.press('ArrowDown');
   await expect(speaker).toHaveValue('zh_female_santongyongns_saturn_bigtts');
   await expect.poll(async () => (await querySpeech(project.url)).voice.speaker).toBe('zh_female_santongyongns_saturn_bigtts');
+  await expect(speaker).toBeFocused();
   await page.route('**/api/speech/voice', route => route.fulfill({ status: 500, json: { error: '本例声音保存失败' } }));
   await rate.selectOption('20'); await expect(dialog.getByRole('alert')).toContainText('本例声音保存失败'); await expect(rate).toHaveValue('0');
   await page.unroute('**/api/speech/voice');
@@ -22,9 +29,11 @@ for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360
     await rate.selectOption('20'); await gate.received;
     await expect(rate).toBeDisabled(); await expect(speaker).toBeDisabled();
     await expect(page.getByRole('button', { name: '关闭声音设置', exact: true })).toBeDisabled();
+    await configuration.focus();
     await page.keyboard.press('Escape'); await expect(dialog).toBeVisible();
   } finally { gate.release(); }
   await gate.delivered; await expect(rate).toHaveValue('20');
+  await expect(configuration).toBeFocused();
   const close = page.getByRole('button', { name: '关闭声音设置', exact: true }); await close.scrollIntoViewIfNeeded(); await expect(close).toBeInViewport();
   await close.click(); await expect(page.getByRole('button', { name: '更多', exact: true })).toBeFocused();
 });
@@ -190,12 +199,20 @@ test('配音更多操作设置开口前停顿，锁定时禁用且试听仍播�
   const dialog = page.getByRole('dialog', { name: '开口前停顿', exact: true });
   const seconds = dialog.getByLabel('停顿秒数', { exact: true });
   await expect(seconds).toHaveValue('0');
+  await expect(seconds).toBeFocused();
+  await page.keyboard.type('1.5');
+  await expect(seconds).toHaveValue('1.5');
+  await page.setViewportSize({ width: 320, height: 260 });
   for (const invalid of ['-0.01', '5.01', '1.000', '1.001', '0.30000000000000001']) {
     await seconds.fill(invalid);
     await dialog.getByRole('button', { name: '保存' }).click();
     await expect(dialog.getByRole('alert')).toContainText('最多两位小数');
+    await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await expect(seconds).toBeInViewport({ ratio: 1 });
+    await expect(seconds).toBeFocused();
     expect((await project.status()).snapshot.segments[0]?.pause).toBe(0);
   }
+  await page.setViewportSize({ width: 420, height: 360 });
   await seconds.fill('1.31');
   await seconds.press('Enter');
   await expect(dialog).toHaveCount(0);
@@ -269,6 +286,7 @@ test.describe('未配置声音', () => {
     const dialog = page.getByRole('dialog', { name: '统一声音设置', exact: true });
     await expect(dialog).toContainText('TokenDance 凭据：未配置');
     await expect(dialog).toContainText('/controlled/unconfigured.env'); await expect(dialog).toContainText('TOKENDANCE_KEY');
+    await expect(dialog.getByText('/controlled/unconfigured.env')).toBeVisible();
   });
 });
 
