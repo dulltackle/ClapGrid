@@ -1,4 +1,4 @@
-import { SegmentScriptCell, SegmentMaterialsCell, SegmentOrderCell, SegmentPreviewCell, SegmentPreviewHeader } from './segment-row.js';
+import { SegmentEditorContext, SegmentScriptCell, SegmentMaterialsCell, SegmentOrderCell, SegmentPreviewCell, SegmentPreviewHeader } from './segment-row.js';
 import { SegmentSpeechCell } from './segment-speech.js';
 import { PastePanel } from './paste-panel.js';
 import { Button, Input, NativeSelect, ContextMenu, ContextMenuTrigger, ContextMenuItem, AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from '@/components/ui/index.js';
@@ -715,21 +715,22 @@ export function App() {
     const origin = focusReturns.captureSegment({ id: segment.id, column: 'text' }, { fallback: 'menu' });
     setRowMenu({ anchor: structuredClone(segment), targets: structuredClone(targets), expectedIds: segments.map(item => item.id), origin });
   };
+  const draft = segmentDetail.draft;
+  const inlineEditor = draft && {
+    segmentId: draft.id,
+    editor: <TextEditor key={draft.id} value={draft.text}
+      readOnly={segmentDetail.saving || (draft.phase === 'blocked' && !draft.composing)}
+      activate={() => segmentDetail.activate(draft.target)}
+      change={value => navigationView.current?.change(value)} commit={mode => navigationView.current?.save(mode)}
+      composition={(active, text) => { const view = navigationView.current; if (view?.draft?.target === draft.target) view.composition(active, text); }}
+      discard={() => navigationView.current?.discard()} onVisibilityChange={setDraftVisible} />,
+  };
   const columns: ColDef<Segment>[] = [
     { headerName: '序号', field: 'order', width: orderWidth, cellClass: 'px-0!', headerClass: 'px-0! [&_.ag-header-cell-label]:justify-center!', cellRenderer: SegmentOrderCell,
       cellRendererParams: { suppressMouseEventHandling: cellControlMouse, actionsFor, drag, segmentEditingBusy: segmentEditingBusy || !!speechLock } },
     { headerName: '文案', field: 'text', flex: 1, minWidth: compact ? 54 : 116, autoHeight: true, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: compact ? 'px-1!' : 'px-2!',
       cellRenderer: SegmentScriptCell,
       cellRendererParams: { query: searchOpen ? query : '', activeId: activeMatch, speechLock: scriptLock,
-        editorFor: (data: Segment) => {
-          const draft = segmentDetail.draft;
-          return draft?.id === data.id ? <TextEditor key={data.id} value={draft.text}
-            readOnly={segmentDetail.saving || (draft.phase === 'blocked' && !draft.composing)}
-            activate={() => segmentDetail.activate(draft.target)}
-            change={value => navigationView.current?.change(value)} commit={mode => navigationView.current?.save(mode)}
-            composition={(active, text) => { const view = navigationView.current; if (view?.draft?.target === draft.target) view.composition(active, text); }}
-            discard={() => navigationView.current?.discard()} onVisibilityChange={setDraftVisible} /> : null;
-        },
         suppressMouseEventHandling: cellControlMouse },
       suppressKeyboardEvent: params => {
         if ((params.event.target as HTMLElement).closest('textarea, input')) return true;
@@ -1019,7 +1020,7 @@ export function App() {
       const target = event.target as HTMLElement;
       if (target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"], .ag-popup-editor') || editing.getState().editing) return;
       event.preventDefault();
-    }}>{drag.indicator}<AgGridProvider modules={gridModules}><AgGridReact
+    }}>{drag.indicator}<SegmentEditorContext value={inlineEditor}><AgGridProvider modules={gridModules}><AgGridReact
       animateRows={false} suppressColumnMoveAnimation
       // AG Grid 为覆盖式滚动条绘制 16px，预留这段宽度，避免遮住行末预览。
       scrollbarWidth={reserveScrollbarSpace ? undefined : 16} alwaysShowVerticalScroll
@@ -1044,7 +1045,7 @@ export function App() {
       rowClass="group/segment" suppressRowHoverHighlight theme={theme} loading={!status && !error} columnDefs={columns} rowData={visibleSegments}
       defaultColDef={{ editable: false, sortable: false, resizable: false, suppressKeyboardEvent: cellControlKeyboard }}
       overlayLoadingTemplate="<span>正在连接本地服务…</span>"
-      suppressOverlays={['noRows']} /></AgGridProvider>
+      suppressOverlays={['noRows']} /></AgGridProvider></SegmentEditorContext>
       {(status || error) && !visibleSegments.length && <EmptyProject error={error} reason={actionReason} onPaste={button => openDetail('paste', button)} />}
     </div>
     </ContextMenuTrigger>

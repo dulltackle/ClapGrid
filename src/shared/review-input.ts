@@ -8,8 +8,12 @@ export function speechInputMatcher(segments: Segment[], settings: Voice) {
 
 export function previewInput(snapshot: Snapshot, segmentId: string, speech: SpeechStatus) {
   const segment = snapshot.segments.find(segment => segment.id === segmentId);
+  const taskId = speech.audio.filter(audio => audio.segmentId === segmentId && audio.valid).at(-1)?.taskId;
+  return previewIdentity(snapshot, segment, speech.voice, taskId);
+}
+
+export function previewIdentity(snapshot: Snapshot, segment: Segment | undefined, voice: Voice, taskId?: string) {
   // 格式 2 未记录停顿。保留零停顿预览的原输入标识。
   const { pause, ...visualInput } = segment ?? {};
-  return JSON.stringify([pause ? segment : segment && visualInput, snapshot.projectStyle?.styleId ?? null, snapshot.exportSettings, speech.voice,
-    speech.audio.filter(audio => audio.segmentId === segmentId && audio.valid).at(-1)?.taskId]);
+  return JSON.stringify([pause ? segment : segment && visualInput, snapshot.projectStyle?.styleId ?? null, snapshot.exportSettings, voice, taskId]);
 }

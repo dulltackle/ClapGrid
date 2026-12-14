@@ -1,10 +1,10 @@
-import { previewInput as reviewInput } from '../shared/review-input.js';
+import { previewIdentity, previewInput as reviewInput } from '../shared/review-input.js';
 import { exportFileCleanedMessage, segmentMaterials, segmentVideos } from '../shared/contracts.js';
 import type { ProjectAccess } from './project-access.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { ContactSheetRequest, ExportTask, ExportTasksStatus, ExportStatus, Snapshot, SpeechStatus, SpeechTimestamp } from '../shared/contracts.js';
+import type { ContactSheetRequest, ExportTask, ExportTasksStatus, ExportStatus, Segment, Snapshot, SpeechStatus, SpeechTimestamp, Voice } from '../shared/contracts.js';
 import { validateImage, validateVideo } from './video-media.js';
 import { ExportFileCleanedError, exportFiles, latestSuccessfulPreviews } from './export-files.js';
 import { collectRenderedLayers, discardRenderedLayers } from './page-render-cache.js';
@@ -18,6 +18,7 @@ type ExportInputs = {
   settings: (signal?: AbortSignal) => Promise<ExportStatus>;
   access: ProjectAccess;
   speech: () => SpeechStatus;
+  previewSpeech: (segments: Segment[]) => { voice: Voice; taskIds: ReadonlyMap<string, string> };
   video: (id: string) => string;
   audio: (id: string) => { path: string; timestamps?: SpeechTimestamp[] };
   verify: () => void;
@@ -57,7 +58,12 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
     })().catch(error => { if (active) { active.message = `清理失败，项目仍锁定：${(error as Error).message}`; } });
   }
   const previewInput = (segmentId: string) => reviewInput(inputs.snapshot(), segmentId, inputs.speech());
-  const previewCurrent = (task: ExportTask) => task.state === 'succeeded' && task.preview!.input === previewInput(task.preview!.segmentId);
+  function previewListInputs() {
+    const snapshot = inputs.snapshot();
+    const segments = new Map(snapshot.segments.map(segment => [segment.id, segment]));
+    const { voice, taskIds } = inputs.previewSpeech(snapshot.segments);
+    return (id: string) => previewIdentity(snapshot, segments.get(id), voice, taskIds.get(id));
+  }
   const getLatestPreviews = () => latestSuccessfulPreviews(tasks());
   function previewCleaned(task: ExportTask, latest = getLatestPreviews) {
     return task.preview && files.previewMissing(task) && latest().get(task.preview.segmentId) !== task.id;
@@ -105,13 +111,16 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       inputs.verify();
       const previews = tasks().filter(task => task.preview);
       const latest = latestSuccessfulPreviews(previews);
+      let inputFor: ((segmentId: string) => string) | undefined;
       return { locked: inputs.access.getActivity().task === 'export', tasks: previews.map(previous => {
         const task = previous.id === active?.id ? structuredClone(active) : previous;
-        if (task.state === 'succeeded' && task.output && previewCleaned(task, () => latest)) {
+        if (task.state !== 'succeeded') return { ...task, current: false };
+        if (task.output && previewCleaned(task, () => latest)) {
           delete task.output;
           return { ...task, current: false, outputStatus: 'cleaned' as const, outputMessage: exportFileCleanedMessage };
         }
-        return { ...task, current: previewCurrent(task) };
+        inputFor ??= previewListInputs();
+        return { ...task, current: task.preview!.input === inputFor(task.preview!.segmentId) };
       }) };
     },
     submitPreview(segmentId: string) { return api.submitExport(segmentId); },
@@ -281,7 +290,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       const checkCurrent = () => {
         inputs.verify();
         assertPreviewRetained(task);
-        if (task.preview && !previewCurrent(task)) throw new Error('片段合成预览已过期，请重新制作预览后再抽帧');
+        if (task.preview && task.preview.input !== previewInput(task.preview.segmentId)) throw new Error('片段合成预览已过期，请重新制作预览后再抽帧');
       };
       checkCurrent();
       let source: string;
