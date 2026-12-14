@@ -87,6 +87,25 @@ test('当前片段合成预览的接触印样保留页面、素材和字幕，�
   expect((await queryStatus(p.service.url)).snapshot).toEqual(before.snapshot);
 }, 60000);
 
+test('接触印样取帧期间修改目标片段文案，返回前拒绝待更新的片段合成预览', async ({ createDirectory, execBytes, startService, openBusiness, signal }) => {
+  const p = await pageProject({ createDirectory, execBytes, startService });
+  const page = await p.importPage("window.render=()=>{document.body.style.background='red'};window.READY=true");
+  await p.save([fullPage(page, p.duration)]);
+  const preview = await p.task();
+  expect(preview).toMatchObject({ state: 'succeeded', current: true });
+  await p.service.close();
+
+  const business = openBusiness(p.options.projectDirectory);
+  const token = business.acquire('user');
+  try {
+    expect(business.getVisualPreviews().tasks).toMatchObject([{ id: preview.id, current: true }]);
+    const pending = business.contactSheet({ taskId: preview.id, sampling: { times: [0.2] } }, signal);
+    business.editSegment(p.segmentId, '取帧开始后修改的文案', token);
+    await expect(pending).rejects.toThrow(/请重新制作预览/);
+    expect(business.getVisualPreviews().tasks).toMatchObject([{ id: preview.id, current: false }]);
+  } finally { business.release(token); }
+}, 60000);
+
 test('成片接触印样按导出时的片段边界排列，旧成片仍可按全片时间取帧', async ({ createDirectory, execBytes, startService, openConnection }) => {
   const p = await pageProject({ createDirectory, execBytes, startService }, 1.03, true);
   const red = await p.importPage("window.render=()=>{document.body.style.background='red'};window.READY=true");

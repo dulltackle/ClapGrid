@@ -102,6 +102,13 @@ test('回收失败时保留已落盘的成功结果与警告，回收结束前�
   await p.save([fullPage(page, p.duration)]);
   const original = await p.task();
   expect(original.state).toBe('succeeded');
+  const cancelled = await panelClient(p.service.url).previewSegment(p.segmentId);
+  await cancelExport(p.service.url, cancelled.id);
+  await expect.poll(async () => (await queryVisualPreviews(p.service.url)).locked).toBe(false);
+  expect((await queryVisualPreviews(p.service.url)).tasks).toMatchObject([
+    { id: original.id, current: true, output: original.output }, { id: cancelled.id, state: 'cancelled', current: false },
+  ]);
+  expect(existsSync(original.output!.path)).toBe(true);
   const oldCompatibility = join(p.options.projectDirectory, 'media', `${original.id}.export.webm`);
   let collecting = false;
   let resume!: () => void;

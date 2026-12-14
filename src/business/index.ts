@@ -152,7 +152,7 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
   }
   const speech = speechTasks(db, mediaDirectory, speechRuntime, getSnapshot, verify, access, (scope, owner) => business.querySegments(scope, owner));
   const exports = exportTasks(db, {
-    snapshot: getSnapshot, settings: getExportStatus, speech: speech.getSpeechStatus,
+    snapshot: getSnapshot, settings: getExportStatus, speech: speech.getSpeechStatus, previewSpeech: speech.getPreviewSpeech,
     verify, video: id => business.getMedia(id, 'source'), audio: speech.getSpeechRecording,
     access,
   });

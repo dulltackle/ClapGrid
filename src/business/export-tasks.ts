@@ -3,7 +3,7 @@ import type { ProjectAccess } from './project-access.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { ContactSheetRequest, ExportTask, ExportTasksStatus, ExportStatus, Snapshot, SpeechStatus, SpeechTimestamp } from '../shared/contracts.js';
+import type { ContactSheetRequest, ExportTask, ExportTasksStatus, ExportStatus, Segment, Snapshot, SpeechStatus, SpeechTimestamp, Voice } from '../shared/contracts.js';
 import { validateImage, validateVideo } from './video-media.js';
 import { ExportFileCleanedError, exportFiles, latestSuccessfulPreviews } from './export-files.js';
 import { collectRenderedLayers, discardRenderedLayers } from './page-render-cache.js';
@@ -17,6 +17,7 @@ type ExportInputs = {
   settings: (signal?: AbortSignal) => Promise<ExportStatus>;
   access: ProjectAccess;
   speech: () => SpeechStatus;
+  previewSpeech: (segments: Segment[]) => { voice: Voice; taskIds: ReadonlyMap<string, string> };
   video: (id: string) => string;
   audio: (id: string) => { path: string; timestamps?: SpeechTimestamp[] };
   verify: () => void;
@@ -55,14 +56,23 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       active = undefined; release();
     })().catch(error => { if (active) { active.message = `清理失败，项目仍锁定：${(error as Error).message}`; } });
   }
-  function previewInput(segmentId: string) {
-    const snapshot = inputs.snapshot(); const segment = snapshot.segments.find(segment => segment.id === segmentId);
-    const speech = inputs.speech();
+  function previewIdentity(snapshot: Snapshot, segment: Segment | undefined, voice: Voice, taskId?: string) {
     // 格式 2 未记录停顿。保留零停顿预览的原输入标识。
     const { pause, ...visualInput } = segment ?? {};
-    return JSON.stringify([pause ? segment : segment && visualInput, snapshot.projectStyle?.styleId ?? null, snapshot.exportSettings, speech.voice, speech.audio.filter(audio => audio.segmentId === segmentId && audio.valid).at(-1)?.taskId]);
+    return JSON.stringify([pause ? segment : segment && visualInput, snapshot.projectStyle?.styleId ?? null, snapshot.exportSettings, voice, taskId]);
   }
-  const previewCurrent = (task: ExportTask) => task.state === 'succeeded' && task.preview!.input === previewInput(task.preview!.segmentId);
+  function previewInput(segmentId: string) {
+    const snapshot = inputs.snapshot();
+    const segment = snapshot.segments.find(segment => segment.id === segmentId);
+    const speech = inputs.speech();
+    return previewIdentity(snapshot, segment, speech.voice, speech.audio.filter(audio => audio.segmentId === segmentId && audio.valid).at(-1)?.taskId);
+  }
+  function previewListInputs() {
+    const snapshot = inputs.snapshot();
+    const segments = new Map(snapshot.segments.map(segment => [segment.id, segment]));
+    const { voice, taskIds } = inputs.previewSpeech(snapshot.segments);
+    return (id: string) => previewIdentity(snapshot, segments.get(id), voice, taskIds.get(id));
+  }
   const getLatestPreviews = () => latestSuccessfulPreviews(tasks());
   function previewCleaned(task: ExportTask, latest = getLatestPreviews) {
     return task.preview && files.previewMissing(task) && latest().get(task.preview.segmentId) !== task.id;
@@ -110,13 +120,16 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       inputs.verify();
       const previews = tasks().filter(task => task.preview);
       const latest = latestSuccessfulPreviews(previews);
+      let inputFor: ((segmentId: string) => string) | undefined;
       return { locked: inputs.access.getActivity().task === 'export', tasks: previews.map(previous => {
         const task = previous.id === active?.id ? structuredClone(active) : previous;
-        if (task.state === 'succeeded' && task.output && previewCleaned(task, () => latest)) {
+        if (task.state !== 'succeeded') return { ...task, current: false };
+        if (task.output && previewCleaned(task, () => latest)) {
           delete task.output;
           return { ...task, current: false, outputStatus: 'cleaned' as const, outputMessage: exportFileCleanedMessage };
         }
-        return { ...task, current: previewCurrent(task) };
+        inputFor ??= previewListInputs();
+        return { ...task, current: task.preview!.input === inputFor(task.preview!.segmentId) };
       }) };
     },
     submitPreview(segmentId: string) { return api.submitExport(segmentId); },
@@ -286,7 +299,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       const checkCurrent = () => {
         inputs.verify();
         assertPreviewRetained(task);
-        if (task.preview && !previewCurrent(task)) throw new Error('片段合成预览已过期，请重新制作预览后再抽帧');
+        if (task.preview && task.preview.input !== previewInput(task.preview.segmentId)) throw new Error('片段合成预览已过期，请重新制作预览后再抽帧');
       };
       checkCurrent();
       let source: string;
