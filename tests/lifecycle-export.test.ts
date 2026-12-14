@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { serviceProcess, waitForServiceExit } from './helpers/service-exit.js';
-import { queryStatus, queryExports, submitExport, modifyBatch, connectTable, querySpeech } from '../src/shared/client.js';
+import { panelClient, queryStatus, queryExports, modifyBatch, connectTable, querySpeech } from '../src/shared/client.js';
 
 const { ownerAlive, processIdentity } = await import(new URL('./helpers/product-process.mjs', import.meta.url).href);
 
@@ -88,13 +88,13 @@ test('真实媒体导出跨客户端重开，服务崩溃后先停止旧媒体�
   const first = await start();
   let client = await connectMcp();
   const panel = await connectTable(url);
-  const accepted = await submitExport(url);
+  const accepted = await panelClient(url).submitExport();
   await panel.close(); await client.close();
   const reopened = await start(otherThread);
   assert.equal(reopened.status.instanceId, first.status.instanceId);
   client = await connectMcp();
   assert.equal((await mcpExports(client, otherThread)).tasks[0]!.id, accepted.id);
-  assert.equal((await submitExport(url)).id, accepted.id);
+  assert.equal((await panelClient(url).submitExport()).id, accepted.id);
   assert.equal((await queryStatus(url)).taskLocked, true);
   const complete = await vi.waitFor(async () => { const value = await (() => queryExports(url))(); assert.ok((value => !value.locked)(value), JSON.stringify(value)); return value; }, { timeout: 60000, interval: 20 });
   const output = complete.tasks.find(task => task.id === accepted.id)!;
@@ -106,7 +106,7 @@ test('真实媒体导出跨客户端重开，服务崩溃后先停止旧媒体�
   assert.deepEqual(Buffer.from(await (await fetch(new URL(shared.output!.url, reopened.url))).arrayBuffer()), original);
   const speech = await querySpeech(url);
   const originalAudio = Buffer.from(await (await fetch(new URL(speech.audio[0]!.url, url))).arrayBuffer());
-  const next = await submitExport(url);
+  const next = await panelClient(url).submitExport();
   await exportState(() => queryExports(url), next.id, 'rendering');
   // 从操作系统观察本次真实 FFmpeg，重开解锁时它必须已停止。
   const descendants = (pid: number): number[] => {
@@ -170,7 +170,7 @@ test('真实媒体导出跨客户端重开，服务崩溃后先停止旧媒体�
   assert.deepEqual(readdirSync(join(directory, 'exports')), [output.output!.path.split('/').at(-1)]);
   const segment = second.status.snapshot.segments[0]!;
   await modifyBatch(url, { changes: [{ kind: 'edit', expected: segment, text: '最新输入需要更新配音' }] });
-  const retry = await submitExport(url);
+  const retry = await panelClient(url).submitExport();
   const retried = await vi.waitFor(async () => { const value = await (() => queryExports(url))(); assert.ok((value => !value.locked)(value), JSON.stringify(value)); return value; }, { timeout: 60000, interval: 20 });
   const failed = retried.tasks.find(task => task.id === retry.id)!;
   assert.equal(failed.state, 'failed');
@@ -178,7 +178,7 @@ test('真实媒体导出跨客户端重开，服务崩溃后先停止旧媒体�
   assert.deepEqual(readFileSync(output.output!.path), original);
   const current = (await queryStatus(url)).snapshot.segments[0]!;
   await modifyBatch(url, { changes: [{ kind: 'edit', expected: current, text: segment.text }] });
-  const guarded = await submitExport(url);
+  const guarded = await panelClient(url).submitExport();
   await exportState(() => queryExports(url), guarded.id, 'rendering');
   const active = await vi.waitFor(async () => { const value = await (async () => descendants(second.status.pid).filter(pid => {
     try { return readFileSync(`/proc/${pid}/comm`, 'utf8').trim() === 'ffmpeg'; } catch { return false; }

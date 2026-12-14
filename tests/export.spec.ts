@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { test, expect } from './helpers/media-project.js';
-import { queryVisualContext, importVideo, previewSegment, queryVisualPreviews, queryExports, queryExportSettings, querySpeech, saveExportSettings, submitSpeech } from '../src/shared/client.js';
+import { codexClient, panelClient, queryVisualContext, queryVisualPreviews, queryExports, queryExportSettings, querySpeech } from '../src/shared/client.js';
 
 for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360 }]) test(`全片导出错误跨任务详情及连接恢复持续可见 ${viewport.width}`, async ({ page, project }) => {
   await selectTestStyle(project.url);
@@ -37,13 +37,13 @@ for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360
 
 test('真实成片的兼容预览在 Chrome 播放，下载原片一致，关闭任务记录后恢复键盘焦点', async ({ page, project, mediaFiles }, testInfo) => {
   test.slow();
-  const [id] = await project.seed(['真实成片']); const { asset } = await importVideo(project.url, mediaFiles.video);
+  const [id] = await project.seed(['真实成片']); const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
   await project.modify({ changes: [{ kind: 'video', expected: (await project.status()).snapshot.segments[0]!, assetId: asset.id, start: 1 }] });
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   await selectTestStyle(project.url);
   const details = await queryExportSettings(project.url);
-  await saveExportSettings(project.url, { expected: details.settings, settings: { ...details.settings, codec: 'libx264', fps: 24 } });
+  await codexClient(project.url).saveExportSettings({ expected: details.settings, settings: { ...details.settings, codec: 'libx264', fps: 24 } });
   const context = await queryVisualContext(project.url, id!);
   await project.modify({ changes: [{ kind: 'composition', expected: context.segment, plan: { duration: context.duration, layers: [{ assetId: asset.id, role: 'background', from: 0, to: context.duration, start: 1, x: 0, y: 0, width: 1, height: 1, z: 0 }] } }] });
   await page.goto(project.url); await page.getByRole('button', { name: '导出全片', exact: true }).click();
@@ -109,23 +109,22 @@ test('只有成功的全片导出任务显示成片响度，并区分全片和�
   await expect(legacy.getByText('成片响度')).toHaveCount(0);
 });
 
-import { submitExport } from '../src/shared/client.js';
 import { holdResponse } from './helpers/response-gate.js';
 
 test('已打开的片段合成预览被替换后，面板显示文件已清理', async ({ page, project, mediaFiles }, testInfo) => {
   test.slow();
   const [id] = await project.seed(['片段合成']);
-  const { asset } = await importVideo(project.url, mediaFiles.video);
+  const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
   const expected = (await project.status()).snapshot.segments[0]!;
   await project.modify({ changes: [{ kind: 'materials', expected, assetIds: [asset.id] }] });
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   const { segment, duration } = await queryVisualContext(project.url, id!);
   await project.modify({ changes: [{ kind: 'composition', expected: segment, plan: { duration, layers: [
     { assetId: asset.id, role: 'background', from: 0, to: duration, start: 0, x: 0, y: 0, width: 1, height: 1, z: 0 },
   ] } }] });
   const generate = async () => {
-    const task = await previewSegment(project.url, id!);
+    const task = await panelClient(project.url).previewSegment(id!);
     await expect.poll(async () => {
       const status = await queryVisualPreviews(project.url);
       return !status.locked && status.tasks.find(item => item.id === task.id)?.state;
@@ -149,7 +148,7 @@ test('已打开的片段合成预览被替换后，面板显示文件已清理',
 
 test('取消错误跨详情和连接恢复保留，重试期间禁用并在成功后清除', async ({ page, project }) => {
   await selectTestStyle(project.url);
-  await project.seed(['A']); await submitExport(project.url);
+  await project.seed(['A']); await panelClient(project.url).submitExport();
   await expect.poll(async () => (await queryExports(project.url)).locked).toBe(false);
   // 仅把真实任务的展示状态固定为rendering以控制取消交互；真实取消/进程清理由现有服务与#198专项覆盖。
   await page.route('**/api/exports', async route => {

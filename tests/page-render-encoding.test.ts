@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join } from 'node:path';
 import { expect } from 'vitest';
 import { pageBrowserVersion } from '../src/business/page-browser.js';
-import { previewSegment, queryExports, queryVisualPreviews, submitExport } from '../src/shared/client.js';
+import { panelClient, queryExports, queryVisualPreviews } from '../src/shared/client.js';
 import { fullPage, pageProject } from './helpers/page-project.js';
 import { test } from './helpers/resource-test.js';
 
@@ -50,7 +50,7 @@ exec "$CLAPGRID_TEST_FFMPEG" "$@"
     return frames.trim().split('\n').filter(line => !line.startsWith('#')).map(line => line.split(',').at(-1)!.trim());
   }
   async function render(url: string, kind: 'preview' | 'export') {
-    const task = kind === 'preview' ? await previewSegment(url, p.segmentId) : await submitExport(url);
+    const task = kind === 'preview' ? await panelClient(url).previewSegment(p.segmentId) : await panelClient(url).submitExport();
     const query = kind === 'preview' ? queryVisualPreviews : queryExports;
     await expect.poll(async () => (await query(url)).locked, { timeout: 30000 }).toBe(false);
     const result = (await query(url)).tasks.find(item => item.id === task.id)!;

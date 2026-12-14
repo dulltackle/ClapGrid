@@ -33,7 +33,7 @@ test('业务句柄返回前初始化失败，释放数据库和保护并报告�
 });
 
 test('取消的配音任务实际结束前保留数据库与项目保护，结束后同目录恢复数据', async () => {
-  const { modifyBatch, queryStatus, submitSpeech } = await import('../src/shared/client.js');
+  const { panelClient, modifyBatch, queryStatus } = await import('../src/shared/client.js');
   const { randomUUID } = await import('node:crypto');
   const root = await mkdtemp(join(tmpdir(), 'clapgrid-drain-'));
   await writeFile(join(root, 'index.html'), 'ClapGrid');
@@ -52,7 +52,7 @@ test('取消的配音任务实际结束前保留数据库与项目保护，结�
   try {
     await modifyBatch(service.url, { changes: [{ kind: 'add', text: '取消后保留文案' }] });
     const before = await queryStatus(service.url);
-    await submitSpeech(service.url, { requestId: randomUUID(), segmentId: before.snapshot.segments[0]!.id });
+    await panelClient(service.url).submitSpeech({ requestId: randomUUID(), segmentId: before.snapshot.segments[0]!.id });
     await started;
     const closing = service.close();
     await aborted;

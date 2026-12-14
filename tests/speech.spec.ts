@@ -2,7 +2,7 @@ import { selectTestStyle } from './helpers/project-style.js';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from './helpers/media-project.js';
 import { holdRequest, holdResponse } from './helpers/response-gate.js';
-import { beginEdit, querySpeech, queryExports, submitSpeech, submitSpeechBatch } from '../src/shared/client.js';
+import { panelClient, beginEdit, querySpeech, queryExports } from '../src/shared/client.js';
 
 for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360 }]) test(`声音设置原生键盘、失败恢复和提交互斥 ${viewport.width}`, async ({ page, project }) => {
   await page.setViewportSize(viewport); await page.goto(project.url);
@@ -51,7 +51,7 @@ test('声音加载期间入口禁用，外部修改权动态禁用仍可退出',
 for (const viewport of [{ width: 1600, height: 1000 }, { width: 360, height: 320 }]) test(`真实配音试听与原生音频controls焦点范围 ${viewport.width}`, async ({ page, project, speechControl }) => {
   await page.setViewportSize(viewport);
   const [id] = await project.seed(['完整的配音文案\n第二行']);
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).audio.length).toBe(1);
   await page.goto(project.url);
   const row = page.locator(`[row-id="${id}"]`);
@@ -82,14 +82,14 @@ for (const viewport of [{ width: 1600, height: 1000 }, { width: 360, height: 320
 
 test('最新失败由主按钮打开，保留音频与完整历史保持新到旧顺序', async ({ page, project, speechControl }, testInfo) => {
   const [id] = await project.seed(['旧文案']);
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).audio.length).toBe(1);
   let segment = (await project.status()).snapshot.segments[0]!;
   const fullText = '当前长文案\n' + '完整'.repeat(100) + '\n完整尾部标记';
   await project.modify({ changes: [{ kind: 'edit', expected: segment, text: fullText }] });
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).audio.length).toBe(2);
-  speechControl.mode = 'failure'; await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  speechControl.mode = 'failure'; await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).tasks.at(-1)!.state).toBe('failed');
   await page.setViewportSize({ width: 420, height: 360 });
   await page.goto(project.url); const row = page.locator(`[row-id="${id}"]`);
@@ -120,7 +120,7 @@ test('最新失败由主按钮打开，保留音频与完整历史保持新到�
   segment = (await project.status()).snapshot.segments[0]!;
   await project.modify({ changes: [{ kind: 'edit', expected: segment, text: '再次改文案' }] });
   speechControl.mode = 'success';
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   const current = (await project.status()).snapshot.segments[0]!;
   await project.modify({ changes: [{ kind: 'edit', expected: current, text: '音频生成后再改文案' }] });
@@ -152,7 +152,7 @@ test('未知提交复用原请求标识且不重复付费', async ({ page, proje
 test('批量配音进度与失败请求在查找未匹配片段时仍可访问', async ({ page, project, speechControl }) => {
   await selectTestStyle(project.url);
   await project.seed(['A', 'B']); speechControl.mode = 'pending';
-  const batch = await submitSpeechBatch(project.url, { requestId: randomUUID(), mode: 'generate', scope: { kind: 'all' } });
+  const batch = await panelClient(project.url).submitSpeechBatch({ requestId: randomUUID(), mode: 'generate', scope: { kind: 'all' } });
   await page.goto(project.url); await page.getByRole('button', { name: '查找', exact: true }).click();
   await page.getByLabel('查找文案', { exact: true }).fill('未匹配');
   await expect(page.locator('footer')).toContainText('配音 0/2');
@@ -180,7 +180,7 @@ test('批量配音进度与失败请求在查找未匹配片段时仍可访问',
 test('配音更多操作设置开口前停顿，锁定时禁用且试听仍播放原配音', async ({ page, project, speechControl }) => {
   await page.setViewportSize({ width: 420, height: 360 });
   const [id] = await project.seed(['本句配音', '用来锁定项目']);
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   await page.goto(project.url);
   const menu = page.getByRole('button', { name: '片段 1 配音更多操作', exact: true });
@@ -210,7 +210,7 @@ test('配音更多操作设置开口前停顿，锁定时禁用且试听仍播�
 
   speechControl.mode = 'pending';
   const second = (await project.status()).snapshot.segments[1]!;
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: second.id });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: second.id });
   try {
     await menu.press('Enter');
     await expect(setting).toBeDisabled();
@@ -222,7 +222,7 @@ test('配音更多操作设置开口前停顿，锁定时禁用且试听仍播�
 });
 
 test('配音生成期间主按钮显示进度且重复入口禁用，完成后恢复试听', async ({ page, project, speechControl }) => {
-  const [id] = await project.seed(['A']); await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  const [id] = await project.seed(['A']); await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   speechControl.mode = 'pending'; await page.goto(project.url);
   await page.getByRole('button', { name: '片段 1 配音更多操作', exact: true }).press('Enter');
@@ -246,7 +246,7 @@ test('任务在修改权申请期间锁住项目，保留草稿并等待人工�
     await input.fill('A 草稿');
     await script(b!).click();
     speechControl.mode = 'pending';
-    await submitSpeech(project.url, { requestId: randomUUID(), segmentId: b! });
+    await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: b! });
     grant.release();
     await expect(page.locator('footer')).toContainText('配音进行中，项目已锁定');
     await expect(input).toBeEditable();
@@ -274,12 +274,12 @@ test.describe('未配置声音', () => {
 
 test('保留上限移除正在试听的旧音频后停止并移除播放器', async ({ page, project }) => {
   const [id] = await project.seed(['A']);
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   await page.goto(project.url); await page.locator(`[row-id="${id}"]`).getByRole('button', { name: '试听', exact: true }).click();
   await expect.poll(() => page.locator('main > audio').evaluate(node => !(node as HTMLAudioElement).paused)).toBe(true);
   for (let i = 0; i < 3; i++) {
-    await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+    await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
     await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   }
   await expect(page.locator('main > audio')).toHaveCount(0);
@@ -287,9 +287,9 @@ test('保留上限移除正在试听的旧音频后停止并移除播放器', as
 });
 
 test('结果未知仍保留旧有效音频，完整计费警告可从历史访问', async ({ page, project, speechControl }) => {
-  const [id] = await project.seed(['A']); await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  const [id] = await project.seed(['A']); await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
-  speechControl.mode = 'unknown'; await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  speechControl.mode = 'unknown'; await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).tasks.at(-1)!.state).toBe('unknown');
   await page.goto(project.url); const row = page.locator(`[row-id="${id}"]`);
   await expect(row.getByRole('button', { name: '结果未知，查看错误说明' })).toBeEnabled();
@@ -303,7 +303,7 @@ test('结果未知仍保留旧有效音频，完整计费警告可从历史访�
 
 for (const entry of ['原位'] as const) test(`${entry}配音先保存草稿，失败不调用供应商，试听不结束编辑`, async ({ page, project, speechControl }) => {
   const [id] = await project.seed(['原配音文案']);
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).audio.length).toBe(1);
   await page.goto(project.url);
   await page.locator(`[row-id="${id}"] [data-segment-script]`).dblclick();

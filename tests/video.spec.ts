@@ -1,10 +1,10 @@
 import { test, expect } from './helpers/media-project.js';
 import { holdRequest, holdResponse } from './helpers/response-gate.js';
-import { importVideo } from '../src/shared/client.js';
+import { codexClient } from '../src/shared/client.js';
 
 test('选取项目素材与填写本地路径互斥，清空后不能误加原先选择的素材', async ({ page, project, mediaFiles }) => {
   await project.seed(['选择素材']);
-  const { asset } = await importVideo(project.url, mediaFiles.video);
+  const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
   await page.goto(project.url);
   await page.getByRole('button', { name: /片段 1 画面素材/ }).click();
   await page.getByRole('button', { name: '为片段 1 添加画面素材' }).click();
@@ -55,7 +55,7 @@ for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360
 });
 
 test('关联保存失败关闭弹窗保留行来源，可重新关联并解除', async ({ page, project, mediaFiles }) => {
-  const [id] = await project.seed(['A']); const { asset } = await importVideo(project.url, mediaFiles.video);
+  const [id] = await project.seed(['A']); const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
   await page.goto(project.url);
   if (await page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true }).count() === 0) await page.getByRole('button', { name: /片段 1 画面素材/ }).click(); await page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true }).click();
   await page.getByLabel('项目素材', { exact: true }).selectOption(asset.id);
@@ -75,7 +75,7 @@ test('关联保存失败关闭弹窗保留行来源，可重新关联并解除',
 });
 
 test('关联保存中取消不撤回已提交数据，迟到响应不抢新查找或复活子层', async ({ page, project, mediaFiles }) => {
-  const [id] = await project.seed(['A']); const { asset } = await importVideo(project.url, mediaFiles.video);
+  const [id] = await project.seed(['A']); const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
   await page.goto(project.url);
   if (await page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true }).count() === 0) await page.getByRole('button', { name: /片段 1 画面素材/ }).click(); await page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true }).click();
   await page.getByLabel('项目素材', { exact: true }).selectOption(asset.id);
@@ -167,7 +167,7 @@ for (const move of [false, true]) test(`取消添加画面素材后，状态刷�
 });
 
 test('离开面板期间断线关闭关联子层，返回不补执行旧恢复', async ({ page, project, mediaFiles }) => {
-  const [id] = await project.seed(['A']); await importVideo(project.url, mediaFiles.video);
+  const [id] = await project.seed(['A']); await codexClient(project.url).importVideo(mediaFiles.video);
   await page.goto(project.url);
   if (await page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true }).count() === 0) await page.getByRole('button', { name: /片段 1 画面素材/ }).click(); await page.getByRole('button', { name: '为片段 1 添加画面素材', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '添加画面素材', exact: true })).toBeFocused();
@@ -201,7 +201,7 @@ test('离开面板期间断线关闭关联子层，返回不补执行旧恢复',
 });
 
 test('预览期间目标删除后预览关闭，空表采用页面后备', async ({ page, project, mediaFiles }) => {
-  const [id] = await project.seed(['A']); const { asset } = await importVideo(project.url, mediaFiles.video);
+  const [id] = await project.seed(['A']); const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
   await project.modify({ changes: [{ kind: 'video', expected: (await project.status()).snapshot.segments[0]!, assetId: asset.id, start: 0 }] });
   await page.goto(project.url);
   await page.getByRole('button', { name: /片段 1 画面素材/ }).click();

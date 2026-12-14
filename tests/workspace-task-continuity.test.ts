@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createBusinessMcp } from '../src/mcp/server.js';
 import { serviceProcess, waitForServiceExit } from './helpers/service-exit.js';
-import { connectTable, querySegments, querySpeech, queryStatus, submitSpeech } from '../src/shared/client.js';
+import { panelClient, connectTable, querySegments, querySpeech, queryStatus } from '../src/shared/client.js';
 
 test('工作空间往返与宿主不可查询使旧绑定失效，原后台任务持续且不重复提交', { timeout: 60000 }, async ({ createDirectory, execCommand, openConnection, startService, onTestFinished }) => {
   const root = createDirectory(join(tmpdir(), 'clapgrid-binding-task-'));
@@ -43,7 +43,7 @@ test('工作空间往返与宿主不可查询使旧绑定失效，原后台任�
   const before = await queryStatus(opened.url);
   const table = await connectTable(opened.url); await table.select([before.snapshot.segments[0]!.id]);
   const input = { requestId: randomUUID(), segmentId: before.snapshot.segments[0]!.id };
-  const task = await submitSpeech(opened.url, input);
+  const task = await panelClient(opened.url).submitSpeech(input);
   await expect.poll(() => Boolean(finish)).toBe(true);
   assert.equal(calls, 1); assert.equal((await queryStatus(opened.url)).taskLocked, true);
   setWorkspace(second);

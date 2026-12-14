@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
-import type { HandoffMessage, HandoffResult } from '../shared/edit-handoff.js';
+import { HANDOFF_MS, type HandoffMessage, type HandoffResult } from '../shared/edit-handoff.js';
 import type { ServiceStatus } from '../shared/contracts.js';
 
 export type PanelHandoffConnection = { binding: string; sendHandoff?: (message: HandoffMessage) => void };
@@ -10,7 +10,6 @@ type Pending = {
   draft?: InlineEdit & { segmentId: string }; deadline: number; saveStarted: boolean;
 };
 
-const HANDOFF_MS = 16_000;
 const SAVE_MS = 7_000;
 const stopped = '文案交接已停止，未执行后续项目操作。';
 

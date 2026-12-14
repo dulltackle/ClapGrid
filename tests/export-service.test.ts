@@ -8,12 +8,12 @@ import { tmpdir } from 'node:os';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createBusinessMcp } from '../src/mcp/server.js';
-import { queryVisualContext, beginEdit, queryExportSettings, saveExportSettings, queryStatus, submitSpeech } from '../src/shared/client.js';
+import { codexClient, panelClient, queryVisualContext, beginEdit, queryExportSettings, queryStatus } from '../src/shared/client.js';
 import type { ExportStatus } from '../src/shared/contracts.js';
 import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { existsSync } from 'node:fs';
-import { queryExports, submitExport, modifyBatch, importVideo, querySpeech } from '../src/shared/client.js';
+import { queryExports, modifyBatch, querySpeech } from '../src/shared/client.js';
 
 test('MCP 与面板均可设置项目背景乐，重开恢复设置且保留素材', async ({ createDirectory, execBytes, openConnection, startService }) => {
   const root = createDirectory(join(tmpdir(), 'clapgrid-music-settings-'));
@@ -104,18 +104,18 @@ test('绑定地址下可读取响度标准化后的成片与兼容预览，去�
 
   const added = await modifyBatch(url, { changes: [{ kind: 'add', text: '绑定地址导出验证' }] });
   const segment = added.status.snapshot.segments[0]!;
-  const { asset } = await importVideo(url, video);
+  const { asset } = await codexClient(url).importVideo(video);
   await modifyBatch(url, { changes: [{ kind: 'video', expected: segment, assetId: asset.id, start: 0 }] });
   const { settings } = await queryExportSettings(url);
-  await saveExportSettings(url, { expected: settings, settings: { ...settings, fps: 25 } });
-  await submitSpeech(url, { segmentId: segment.id, requestId: randomUUID() });
+  await codexClient(url).saveExportSettings({ expected: settings, settings: { ...settings, fps: 25 } });
+  await panelClient(url).submitSpeech({ segmentId: segment.id, requestId: randomUUID() });
   await expect.poll(async () => (await querySpeech(url)).locked, { timeout: 15000 }).toBe(false);
   const speech = await querySpeech(url);
   assert.equal(speech.tasks[0]!.state, 'succeeded', JSON.stringify(speech));
   const context = await queryVisualContext(url, segment.id);
   await modifyBatch(url, { changes: [{ kind: 'composition', expected: context.segment, plan: { duration: context.duration, layers: [{ assetId: asset.id, role: 'background', from: 0, to: context.duration, start: 0, x: 0, y: 0, width: 1, height: 1, z: 0 }] } }] });
   await selectTestStyle(url);
-  const accepted = await submitExport(url);
+  const accepted = await panelClient(url).submitExport();
   await expect.poll(async () => (await queryExports(url)).locked, { timeout: 30000 }).toBe(false);
   const task = (await queryExports(url)).tasks.find(task => task.id === accepted.id);
   assert.equal(task?.state, 'succeeded', JSON.stringify(task));
@@ -172,7 +172,7 @@ for (const owner of ['user', 'codex'] as const) test(`${owner} 编辑期间 HTTP
   assert.deepEqual(before.modification, { owner });
   assert.equal(before.taskLocked, false);
   const message = owner === 'user' ? /用户正在编辑/ : /Codex 正在修改/;
-  await assert.rejects(submitExport(service.url), message);
+  await assert.rejects(panelClient(service.url).submitExport(), message);
   const rejected = await client.callTool({ name: 'clapgrid_submit_export', arguments: {} });
   assert.equal(rejected.isError, true); assert.match(JSON.stringify(rejected.content), message);
   assert.deepEqual(await queryExports(service.url), { locked: false, tasks: [] });
@@ -184,7 +184,7 @@ for (const owner of ['user', 'codex'] as const) test(`${owner} 编辑期间 HTTP
   await release(); release = undefined;
   await expect.poll(async () => (await queryStatus(service.url)).modification).toBeFalsy();
   await selectTestStyle(service.url);
-  assert.equal((await submitExport(service.url)).state, 'accepted');
+  assert.equal((await panelClient(service.url).submitExport()).state, 'accepted');
 });
 
 // 此例往返 MCP、媒体检查及服务重启，使用有限的产品集成预算。
@@ -204,9 +204,9 @@ test('表格 HTTP 与 MCP 共享导出设置，自动保存恢复并遵守普通
   const edit = await beginEdit(service.url);
   const blocked = await client.callTool({ name: 'clapgrid_set_export_settings', arguments: { expected: original.settings, settings } });
   assert.equal(blocked.isError, true); assert.match(JSON.stringify(blocked.content), /用户正在编辑/);
-  await saveExportSettings(service.url, { expected: original.settings, settings }, edit.token);
+  await panelClient(service.url).saveExportSettings({ expected: original.settings, settings }, edit.token);
   assert.deepEqual((await queryStatus(service.url)).modification, { owner: 'user' });
-  await saveExportSettings(service.url, { expected: settings, settings }, edit.token);
+  await panelClient(service.url).saveExportSettings({ expected: settings, settings }, edit.token);
   await edit.close();
   const queried = await client.callTool({ name: 'clapgrid_export_settings', arguments: {} });
   assert.deepEqual((queried.structuredContent as ExportStatus).settings, settings);
@@ -224,7 +224,7 @@ test('表格 HTTP 与 MCP 共享导出设置，自动保存恢复并遵守普通
   const added = await client.callTool({ name: 'clapgrid_modify', arguments: { changes: [{ kind: 'add', text: '配音期间不能改设置' }] } });
   assert.notEqual(added.isError, true);
   const segment = (await queryStatus(service.url)).snapshot.segments[0]!;
-  await submitSpeech(service.url, { segmentId: segment.id, requestId: randomUUID() });
+  await panelClient(service.url).submitSpeech({ segmentId: segment.id, requestId: randomUUID() });
   await assert.rejects(beginEdit(service.url), /配音/);
   const locked = await client.callTool({ name: 'clapgrid_set_export_settings', arguments: { expected: changed, settings } });
   assert.equal(locked.isError, true); assert.match(JSON.stringify(locked.content), /配音/);

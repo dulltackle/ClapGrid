@@ -1,3 +1,4 @@
+import { projectOperation } from './project-operations.js';
 import { projectModification } from './project-modification.js';
 import { editHandoff, type InlineEdit, type PanelHandoffConnection } from './edit-handoff.js';
 import { handoffResultSchema, textHashSchema } from '../shared/edit-handoff.js';
@@ -18,19 +19,12 @@ import { claimProjectService } from '../business/service-ownership.js';
 import { openBusiness } from '../business/index.js';
 import { ExportFileCleanedError } from '../business/export-files.js';
 import { setBackgroundMusicSchema } from '../shared/contracts.js';
-import { speechBatchSchema, submitSpeechSchema, voiceSchema, updateExportSettingsSchema, type SegmentScope } from '../shared/contracts.js';
+import { speechBatchSchema, submitSpeechSchema, voiceSchema, type SegmentScope } from '../shared/contracts.js';
 import { checkPageSchema, pageFramesSchema, contactSheetSchema, importPageSchema, setProjectStyleSchema, submitExportSchema, exportTaskRequestSchema, renameMaterialSchema, importMaterialSchema, importVideoSchema, addSegmentSchema, editSegmentSchema, batchSchema, segmentQuerySchema, selectionSchema, scopedOperationSchema, type ServiceStatus } from '../shared/contracts.js';
 
 /** 心跳复用宿主工作空间核对结果的最长时间。 */
 const HEARTBEAT_HOST_CHECK_MS = 5000;
 const handoffEditSchema = editSegmentSchema.extend({ baseHash: textHashSchema });
-const codexEditSchemas: Record<string, z.ZodType | undefined> = {
-  '/api/codex/background-music': setBackgroundMusicSchema, '/api/codex/project-style': setProjectStyleSchema,
-  '/api/codex/import-style': importPageSchema, '/api/codex/import-page': importPageSchema,
-  '/api/codex/export-settings': updateExportSettingsSchema, '/api/codex/rename-material': renameMaterialSchema,
-  '/api/codex/import-material': importMaterialSchema, '/api/codex/import-video': importVideoSchema,
-  '/api/codex/modify': batchSchema, '/api/codex/process': scopedOperationSchema,
-};
 
 export interface ServiceOptions {
   projectDirectory: string;
@@ -222,7 +216,11 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         response.end(JSON.stringify(body, (key, value) => bindingPrefix && (key === 'url' || key === 'previewUrl') && typeof value === 'string' && /^\/(api|media)\//.test(value) ? `${bindingPrefix}${value}` : value));
       };
-      const runCodex = <T,>(work: () => T) => handoff.run(bindingPrefix, response, verifyBinding, work);
+      const operation = projectOperation(path, request.method);
+      const action = operation?.name;
+      const runProject = <T,>(work: () => T) => operation?.handoff
+        ? handoff.run(bindingPrefix, response, verifyBinding, work)
+        : Promise.resolve(work());
       const captureTargets = (scope: SegmentScope | z.infer<typeof speechBatchSchema>['scope']) => {
         if (scope.kind !== 'selected' && scope.kind !== 'query') return undefined;
         const result = business.querySegments(scope, tableOwner);
@@ -318,8 +316,7 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
         finally { clearTimeout(timer); }
         return;
       }
-      const actionPath = path.replace(/^\/api\/codex\//, '/api/');
-      if (actionPath === '/api/page/check' || actionPath === '/api/page/frames' || path === '/api/exports/contact-sheet' || actionPath === '/api/visual-previews/submit' || actionPath === '/api/exports/submit' || path === '/api/exports/cancel') {
+      if (action === 'checkPage' || action === 'pageFrames' || action === 'contactSheet' || action === 'previewSegment' || action === 'submitExport' || action === 'cancelExport') {
         if (request.method !== 'POST') { reject(405, '请使用 POST。'); return; }
         if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') { reject(415, '请使用 application/json。'); return; }
         const timeout = setTimeout(() => request.destroy(), 5000);
@@ -334,35 +331,38 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
           const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           await verifyBinding();
           if (response.destroyed) return;
-          if (actionPath === '/api/page/check' || actionPath === '/api/page/frames' || path === '/api/exports/contact-sheet') {
+          if (action === 'checkPage' || action === 'pageFrames' || action === 'contactSheet') {
             const controller = new AbortController();
             const abort = () => controller.abort();
             response.once('close', abort);
             try {
               if (response.destroyed) return;
               const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10 * 60 * 1000)]);
-              if (path === '/api/exports/contact-sheet') {
-                const result = await business.contactSheet(contactSheetSchema.parse(input), signal);
+              if (action === 'contactSheet') {
+                const sheet = contactSheetSchema.parse(input);
+                const result = await runProject(() => business.contactSheet(sheet, signal));
                 if (!response.destroyed) json(result);
               } else {
-                const parsed = (actionPath === '/api/page/check' ? checkPageSchema : pageFramesSchema).parse(input);
+                const parsed = (action === 'checkPage' ? checkPageSchema : pageFramesSchema).parse(input);
                 const inspect = () => business.inspectPage(parsed, signal);
-                const result = path === actionPath ? await inspect() : await runCodex(inspect);
+                const result = await runProject(inspect);
                 if (!response.destroyed) json(result);
               }
             } finally { response.off('close', abort); }
-          } else if (actionPath === '/api/visual-previews/submit' || actionPath === '/api/exports/submit') {
-            const segmentId = actionPath === '/api/visual-previews/submit' ? z.object({ segmentId: z.uuid() }).strict().parse(input).segmentId : undefined;
+          } else if (action === 'previewSegment' || action === 'submitExport') {
+            const segmentId = action === 'previewSegment' ? z.object({ segmentId: z.uuid() }).strict().parse(input).segmentId : undefined;
             if (!segmentId) submitExportSchema.parse(input);
             const submit = () => segmentId ? business.submitPreview(segmentId) : business.submitExport();
-            json(path === actionPath ? submit() : await runCodex(submit));
+            json(await runProject(submit));
+          } else {
+            const { taskId } = exportTaskRequestSchema.parse(input);
+            json(await runProject(() => business.cancelExport(taskId)));
           }
-          else { json(business.cancelExport(exportTaskRequestSchema.parse(input).taskId)); }
         } catch (error) { if (!response.destroyed) reject(error instanceof ExportFileCleanedError ? 410 : 400, error instanceof Error ? error.message : '导出请求未受理'); }
         finally { clearTimeout(timeout); }
         return;
       }
-      if (actionPath === '/api/speech/submit' || actionPath === '/api/speech/voice' || actionPath === '/api/speech/batch') {
+      if (action === 'submitSpeech' || action === 'setVoice' || action === 'submitSpeechBatch') {
         if (request.method !== 'POST') { reject(405, '请使用 POST。'); return; }
         if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') { reject(415, '请使用 application/json。'); return; }
         const timeout = setTimeout(() => request.destroy(), 5000);
@@ -377,26 +377,26 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
           const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           await verifyBinding();
           if (response.destroyed) return;
-          if (actionPath.endsWith('/batch')) {
+          if (action === 'submitSpeechBatch') {
             const parsed = speechBatchSchema.parse(input);
             const replay = business.replaySpeechBatch(parsed);
             if (replay) { json(replay); return; }
-            const targets = path !== actionPath ? captureTargets(parsed.scope) : undefined;
+            const targets = operation?.handoff ? captureTargets(parsed.scope) : undefined;
             const submit = () => {
               checkTable(targets);
               return business.submitSpeechBatch(parsed, tableOwner, targets?.ids);
             };
-            json(path === actionPath ? submit() : await runCodex(submit));
-          } else if (actionPath.endsWith('/submit')) {
+            json(await runProject(submit));
+          } else if (action === 'submitSpeech') {
             const parsed = submitSpeechSchema.parse(input);
             const replay = business.replaySpeech(parsed);
             if (replay) { json(replay); return; }
             const submit = () => business.submitSpeech(parsed);
-            json(path === actionPath ? submit() : await runCodex(submit));
+            json(await runProject(submit));
           } else {
             const voice = voiceSchema.parse(input);
             const saveVoice = () => business.setVoice(voice);
-            json(path === actionPath ? saveVoice() : await runCodex(saveVoice));
+            json(await runProject(saveVoice));
           }
         } catch (error) { if (!response.destroyed) reject(409, error instanceof Error ? error.message : '配音请求未受理'); }
         finally { clearTimeout(timeout); }
@@ -420,7 +420,7 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
         response.on('close', () => finishTable(tableId));
         return;
       }
-      if (path === '/api/table-session/release' || path === '/api/table-selection' || path === '/api/segments/query' || path === '/api/table-handoff' || path === '/api/codex/prepare-edit') {
+      if (path === '/api/table-session/release' || path === '/api/table-selection' || action === 'querySegments' || path === '/api/table-handoff' || action === 'prepareEdit') {
         if (request.method !== 'POST') { reject(405, '请使用 POST。'); return; }
         if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') { reject(415, '请求必须使用 application/json。'); return; }
         const timeout = setTimeout(() => request.destroy(), 5000);
@@ -435,12 +435,13 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
           const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           await verifyBinding();
           if (response.destroyed) return;
-          if (path === '/api/segments/query') {
-            json(business.querySegments(segmentQuerySchema.parse(input).scope, tableOwner));
-          } else if (path === '/api/codex/prepare-edit') {
+          if (action === 'querySegments') {
+            const { scope } = segmentQuerySchema.parse(input);
+            json(await runProject(() => business.querySegments(scope, tableOwner)));
+          } else if (action === 'prepareEdit') {
             const { scope } = segmentQuerySchema.parse(input);
             const targets = scope.kind === 'selected' ? captureTargets(scope) : undefined;
-            json(await runCodex(() => {
+            json(await runProject(() => {
               const activity = business.getActivity();
               if (activity.modification || activity.taskLocked) throw new Error('项目正被编辑或任务占用，无法准备改稿。');
               checkTable(targets);
@@ -457,7 +458,7 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
             business.assertTableOwner(tableId, tableOwner);
             finishTable(tableId); json({ released: true });
           }
-        } catch (error) { if (!response.destroyed) reject(400, path === '/api/codex/prepare-edit' && error instanceof Error ? error.message : '查询或勾选请求无效，表格连接可能已断开。'); }
+        } catch (error) { if (!response.destroyed) reject(400, action === 'prepareEdit' && error instanceof Error ? error.message : '查询或勾选请求无效，表格连接可能已断开。'); }
         finally { clearTimeout(timeout); }
         return;
       }
@@ -466,15 +467,15 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
         request, response, binding: bindingPrefix, verifyBinding,
         claimHandoffSave: (inline: InlineEdit | undefined, id: string, input: unknown) => {
           const parsed = handoffEditSchema.safeParse(input);
-          return path === '/api/segments/edit' && parsed.success && handoff.claimSave(bindingPrefix, inline, id, parsed.data.id);
+          return action === 'editSegment' && parsed.success && handoff.claimSave(bindingPrefix, inline, id, parsed.data.id);
         },
         acquireCodex: bindingPrefix ? (input: unknown, acquire: () => string) => {
-          if (!codexEditSchemas[path]?.safeParse(input).success) return Promise.resolve(acquire());
-          if (path === '/api/codex/process') {
+          if (!operation?.edit?.safeParse(input).success) return Promise.resolve(acquire());
+          if (action === 'processSegments') {
             const { scope } = scopedOperationSchema.parse(input);
             if (scope.kind === 'selected') targets = captureTargets(scope);
           }
-          return runCodex(() => { checkTable(targets); return acquire(); });
+          return runProject(() => { checkTable(targets); return acquire(); });
         } : undefined,
       };
       if (path === '/api/edit-session') {
@@ -496,8 +497,8 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
         modification.releaseSession(modificationContext);
         return;
       }
-      if (path === '/api/background-music' || path === '/api/codex/background-music') {
-        const codex = path.startsWith('/api/codex/');
+      if (operation?.name === 'setBackgroundMusic') {
+        const codex = operation.codex;
         const upload = !codex && request.headers['content-type']?.split(';')[0]?.trim() === 'application/octet-stream';
         await modification.handle(modificationContext, codex ? 'codex' : 'user', async (token, input) => {
           try {
@@ -515,55 +516,55 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
         }, upload ? 'application/octet-stream' : 'application/json');
         return;
       }
-      if (Object.hasOwn(codexEditSchemas, path) || path === '/api/project-style' || path === '/api/style/import' || path === '/api/page/import' || (path === '/api/export-settings' && request.method !== 'GET') || path === '/api/material/rename' || path === '/api/material/import' || path === '/api/video/import' || path === '/api/segments/add' || path === '/api/segments/edit' || path === '/api/segments/modify') {
-        const codex = path.startsWith('/api/codex/');
+      if (operation?.edit) {
+        const codex = operation.codex;
         await modification.handle(modificationContext, codex ? 'codex' : 'user', async (token, input) => {
-          if (path === '/api/codex/project-style' || path === '/api/project-style') {
+          if (action === 'setProjectStyle') {
             const parsed = setProjectStyleSchema.safeParse(input);
             if (!parsed.success) return { status: 400, error: '请提供当前 expected 与目标 styleId，空值用 null 表示' };
             try { return { data: { projectStyle: await business.setProjectStyle(token, parsed.data) } }; }
             catch (error) { return { status: 409, error: (error as Error).message }; }
-          } else if (path === '/api/codex/import-style' || path === '/api/style/import') {
+          } else if (action === 'importStyle') {
             const parsed = importPageSchema.safeParse(input);
             if (!parsed.success) return { status: 400, error: '请提供风格源目录绝对路径' };
             try { return { data: { style: await business.importStyle(token, parsed.data.sourceDirectory, options.workspaceDirectory ?? dirname(options.projectDirectory)) } }; }
             catch (error) { return { status: 400, error: (error as Error).message }; }
-          } else if (path === '/api/codex/import-page' || path === '/api/page/import') {
+          } else if (action === 'importPage') {
             const parsed = importPageSchema.safeParse(input);
             if (!parsed.success) return { status: 400, error: '请提供页面源目录绝对路径' };
             try { return { data: { page: await business.importPage(token, parsed.data.sourceDirectory, options.workspaceDirectory ?? dirname(options.projectDirectory)) } }; }
             catch (error) { return { status: 400, error: (error as Error).message }; }
-          } else if (path === '/api/export-settings' || path === '/api/codex/export-settings') {
+          } else if (action === 'saveExportSettings') {
             try {
               const settings = await business.setExportSettings(token, input as import('../shared/contracts.js').UpdateExportSettings);
               return { data: { settings } };
             } catch (error) { return { status: 400, error: (error as Error).message }; }
-          } else if (path === '/api/material/rename' || path === '/api/codex/rename-material') {
+          } else if (action === 'renameMaterial') {
             const parsed = renameMaterialSchema.safeParse(input);
             if (!parsed.success) return { status: 400, error: '请提供素材身份、原名称及 1 至 255 个字符的新名称' };
             try { return { data: { asset: await business.renameMaterial(token, parsed.data) } }; }
             catch (error) { return { status: 409, error: (error as Error).message }; }
-          } else if (path === '/api/material/import' || path === '/api/codex/import-material' || path === '/api/video/import' || path === '/api/codex/import-video') {
-            const material = path.includes('material');
+          } else if (action === 'importMaterial' || action === 'importVideo') {
+            const material = action === 'importMaterial';
             const parsed = (material ? importMaterialSchema : importVideoSchema).safeParse(input);
             if (!parsed.success) return { status: 400, error: material ? '请提供素材路径和有效的派生来源' : '请提供用户明确指定的视频路径' };
             try {
               const asset = await (material ? business.importMaterial(token, parsed.data) : business.importVideo(token, parsed.data));
               return { data: { asset } };
             } catch (error) { return { status: 400, error: (error as Error).message }; }
-          } else if (path === '/api/codex/process') {
+          } else if (action === 'processSegments') {
             const parsed = scopedOperationSchema.safeParse(input);
             if (!parsed.success) return { status: 400, error: '请提供明确范围、查询快照和有效操作。' };
             try {
               checkTable(targets);
               return { data: await business.processScope(token, parsed.data, tableOwner, targets?.ids) };
             } catch (error) { return { status: 409, error: (error as Error).message }; }
-          } else if (codex || path === '/api/segments/modify') {
+          } else if (action === 'modifyBatch') {
             const parsed = batchSchema.safeParse(input);
             if (!parsed.success) return { status: 400, error: '批量修改格式无效；修改和删除必须提供查询时的目标快照。' };
             return { data: await business.modifyBatch(token, parsed.data) };
           } else {
-            if (path.endsWith('/add')) {
+            if (action === 'addSegment') {
               const parsed = addSegmentSchema.safeParse(input);
               if (!parsed.success) return { status: 400, error: '请提供文案，不允许提交其他字段。' };
               business.addSegment(parsed.data.text, token);
