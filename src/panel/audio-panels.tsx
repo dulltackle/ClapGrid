@@ -1,11 +1,11 @@
 import { Button } from '@/components/ui/index.js';
 import { DetailPanel } from './detail-panel.js';
-import type { SpeechStatus } from '../shared/contracts.js';
+import type { Check, ReviewedSpeech } from './review-state.js';
 
 type Closing = { onClose: () => void; restoreFocus: () => void };
 
-export function AudioHistoryPanel({ segmentId, order, speech, onClose, restoreFocus, retry, retryReason }: Closing & {
-  segmentId: string; order?: number; speech: SpeechStatus | undefined; retry: (trigger: HTMLElement) => void; retryReason?: string;
+export function AudioHistoryPanel({ segmentId, order, speech, check, onClose, restoreFocus, retry, retryReason }: Closing & {
+  segmentId: string; order?: number; speech: ReviewedSpeech | undefined; check?: Check; retry: (trigger: HTMLElement) => void; retryReason?: string;
 }) {
   const tasks = speech?.tasks.filter(task => task.segmentId === segmentId).reverse() ?? [];
   const audio = speech?.audio.filter(audio => audio.segmentId === segmentId).reverse() ?? [];
@@ -16,6 +16,7 @@ export function AudioHistoryPanel({ segmentId, order, speech, onClose, restoreFo
       <Button disabled={!!retryReason} title={retryReason} onClick={event => retry(event.currentTarget)}>重试配音</Button>
     </>}>
     <div className="space-y-4">
+      {check && <p role="status">配音{check}</p>}
       {!!tasks.length && <section aria-label="配音任务记录" className="space-y-1">
         <h3 className="mt-0 mb-2 text-sm font-semibold">配音任务记录</h3>
         {tasks.map(task => {
@@ -30,11 +31,11 @@ export function AudioHistoryPanel({ segmentId, order, speech, onClose, restoreFo
           </div>;
         })}
       </section>}
-      {!audio.length ? <p className="m-0 rounded-md bg-muted py-6 text-center text-muted-foreground">暂无保留音频</p> : <section>
+      {!audio.length ? !check && <p className="m-0 rounded-md bg-muted py-6 text-center text-muted-foreground">暂无保留音频</p> : <section>
         <h3 className="mt-0 mb-2 text-sm font-semibold">保留音频</h3>
         <ul className="m-0 list-none space-y-3 p-0">{audio.map(audio => <li className="flex flex-col gap-2 rounded-lg border border-solid border-input p-3" key={audio.taskId}>
           <p className="m-0 flex flex-wrap items-center justify-between gap-x-2">
-            <span className={audio.valid ? 'font-medium text-ok' : 'font-medium text-warning'}>{audio.valid ? '有效配音' : '配音待更新'}</span>
+            <span className={audio.valid ? 'font-medium text-ok' : 'font-medium text-warning'}>{audio.check ?? (audio.valid ? '有效配音' : '配音待更新')}</span>
             <time className="text-xs tabular-nums text-muted-foreground" dateTime={audio.createdAt}>{new Date(audio.createdAt).toLocaleString('zh-CN')}</time>
           </p>
           <p className="m-0 max-h-[24dvh] overflow-auto whitespace-pre-wrap text-base">{audio.input.text}</p>

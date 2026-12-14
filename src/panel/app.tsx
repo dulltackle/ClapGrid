@@ -27,10 +27,11 @@ import {
   themeQuartz, type ColDef, type GridApi,
 } from 'ag-grid-community';
 import { AgGridProvider, AgGridReact } from 'ag-grid-react';
-import { panelClient, queryStatus, querySpeech, queryVisualPreviews, beginEdit, connectTable, modifyUserBatch, type TableSession } from '../shared/client.js';
+import { panelClient, queryStatus, beginEdit, connectTable, modifyUserBatch, type TableSession } from '../shared/client.js';
 import { MaterialDerivationDetails } from './material-derivation.js';
 import { pauseSecondsSchema, segmentMaterials } from '../shared/contracts.js';
-import type { Segment, ServiceStatus, SpeechStatus, SpeechTask, Voice, Batch, ExportTask, VideoAsset } from '../shared/contracts.js';
+import type { Segment, SpeechStatus, SpeechTask, Voice, Batch, ExportTask, VideoAsset } from '../shared/contracts.js';
+import { useReviewState } from './review-state.js';
 import { projectEditing } from './project-editing.js';
 import { useSegmentInteraction, segmentTargets } from './segment-interaction.js';
 import { segmentActions, segmentRowMenu } from './segment-actions.js';
@@ -171,14 +172,15 @@ export function App() {
   const moreButton = useRef<HTMLButtonElement>(null);
   const exports = useExportTasks(() => { void editing.refresh(() => queryStatus(panelServiceUrl()), setStatus, () => {}); });
   const [exportSettingsOpen, setExportSettingsOpen] = useState(false);
-  const [status, setStatus] = useState<ServiceStatus>();
+  const [serviceConnectionError, setServiceConnectionError] = useState<Error>();
+  const { status, setStatus, speech, visualPreviews, recordingCheck, speechCheck, previewCheck, speechFailed, previewFailed, acceptVoice, acceptSubmission, verifyRetry } = useReviewState(!!serviceConnectionError);
+  const speechLocked = !speechFailed && speech?.locked;
   const projectStyle = status?.snapshot.projectStyle;
   const hasProjectStyle = !!projectStyle;
   useEffect(() => {
     if (!hasProjectStyle) setDetail(current => current === 'style' ? null : current);
   }, [hasProjectStyle]);
   const [reorderPreview, setReorderPreview] = useState<Segment[] | null>(null);
-  const [speech, setSpeech] = useState<SpeechStatus>();
   const [inlineAudio, setInlineAudio] = useState<SpeechStatus['audio'][number] | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const mediaBusy = useMediaBusy();
@@ -196,14 +198,12 @@ export function App() {
   const [audioHistory, setAudioHistory] = useState<string | null>(null);
   const [pauseEditor, setPauseEditor] = useState<{ expected: Segment; value: string; error?: string } | null>(null);
   const [error, setError] = useState('');
-  const [serviceConnectionError, setServiceConnectionError] = useState<Error>();
   const [deletedDraftOpen, setDeletedDraftOpen] = useState(false);
   const [draftVisible, setDraftVisible] = useState(false);
   const [videoEditor, setVideoEditor] = useState<{ segment: Segment; assetId: string; sourcePath: string } | null>(null);
   const [assetRename, setAssetRename] = useState<{ asset: VideoAsset; name: string } | null>(null);
   const [renameError, setRenameError] = useState('');
   const [trayId, setTrayId] = useState<string | null>(null);
-  const [visualPreviews, setVisualPreviews] = useState<ExportTask[]>([]);
   const [composedPreview, setComposedPreview] = useState<ExportTask | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const previewAsset = status?.snapshot.assets.find(asset => asset.id === preview);
@@ -353,8 +353,7 @@ export function App() {
       if (!status) return;
       reportOperation('speech');
       if (retry) {
-        const latest = await querySpeech(panelServiceUrl());
-        action.apply(() => setSpeech(latest));
+        const latest = await verifyRetry();
         if (segmentSpeech(segmentId, latest).latest?.id !== retry.id) throw new Error('配音任务已变化，请核对最新结果。');
       }
       // 普通重发复用未确认的请求。确认重试使用原任务身份作为新请求标识，同一确认可安全重发。
@@ -363,15 +362,13 @@ export function App() {
       localStorage.setItem(storageKey, requestId);
       await panelClient(panelServiceUrl()).submitSpeech({ requestId, segmentId });
       if (localStorage.getItem(storageKey) === requestId) localStorage.removeItem(storageKey);
-      const next = await querySpeech(panelServiceUrl());
-      action.apply(() => { reportOperation('speech'); setSpeech(next); });
+      action.apply(() => { reportOperation('speech'); acceptSubmission(segmentId); });
     }, cause => reportOperation('speech', cause.message)));
   };
   const changeVoice = (voice: Voice) => navigationView.current!.perform(() => editing.run(async action => {
     reportOperation('voice');
     await panelClient(panelServiceUrl()).setVoice(voice);
-    const next = await querySpeech(panelServiceUrl());
-    action.apply(() => { setSpeech(next); });
+    action.apply(() => acceptVoice(voice));
   }, cause => reportOperation('voice', cause.message)));
   const navigationView = useRef<ReturnType<typeof useSegmentInteraction> | null>(null);
   const [navigation] = useState(() => segmentNavigation({
@@ -382,8 +379,8 @@ export function App() {
   useEffect(() => () => navigation.dispose(), [navigation]);
   const bindingUnavailable = window.location.pathname.startsWith('/binding/')
     && (!!serviceConnectionError || !table.current || dataVersion !== connectionVersion);
-  const segmentDetail = useSegmentInteraction({ editing, status, accept: setStatus, acceptSpeech: setSpeech, failed, navigation, focus: focusReturns, grid: () => grid.current,
-    canEdit: () => !panelRestore && !!status && !serviceConnectionError && !status.taskLocked && !speech?.locked && !exports.exports?.locked
+  const segmentDetail = useSegmentInteraction({ editing, status, accept: setStatus, failed, navigation, focus: focusReturns, grid: () => grid.current,
+    canEdit: () => !panelRestore && !!status && !serviceConnectionError && !status.taskLocked && !speechLocked && !exports.exports?.locked
       && !bindingUnavailable,
     connectionError: serviceConnectionError, bindingUnavailable,
   });
@@ -585,8 +582,8 @@ export function App() {
       return () => { active = false; clearTimeout(timer); };
     }
     const refresh = () => editing.refresh(
-      () => Promise.all([queryStatus(panelServiceUrl()), querySpeech(panelServiceUrl()), queryVisualPreviews(panelServiceUrl())]),
-      ([next, nextSpeech, previews]) => { setStatus(next); setSpeech(nextSpeech); setVisualPreviews(previews.tasks); confirmData(); },
+      () => queryStatus(panelServiceUrl()),
+      next => { setStatus(next); confirmData(); },
       reportFailure,
     );
     void refresh();
@@ -594,7 +591,7 @@ export function App() {
     return () => clearInterval(timer);
   }, [editState.busy, editState.editing, editing, connectionVersion]);
   const composing = !!segmentDetail.draft?.composing;
-  const disabled = !status || !speech || !!serviceConnectionError || speech.locked || status.taskLocked || editState.busy || composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.editing && !segmentDetail.draft) || (!!status.modification && !(editState.owner === 'segments' && editState.editing && segmentDetail.draft)) || !!panelRestore;
+  const disabled = !status || !!serviceConnectionError || speechLocked || status.taskLocked || editState.busy || composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.editing && !segmentDetail.draft) || (!!status.modification && !(editState.owner === 'segments' && editState.editing && segmentDetail.draft)) || !!panelRestore;
   const segmentEditingBusy = composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.owner === 'segments' && editState.busy);
   const panelBusy = disabled || segmentDetail.dirty || segmentDetail.saving || editState.editing || mediaBusy || !!playing || !!detail || exportSettingsOpen || !!audioHistory || !!speechRetry || !!pauseEditor
     || !!videoEditor || !!assetRename || !!trayId || !!preview || !!composedPreview || rowMenuOpen || !!deleteTargets || !!reorderPreview || !!panelRestore
@@ -663,18 +660,23 @@ export function App() {
   const exportTasks = exports.exports?.tasks ?? [];
   const previewSegment = composedPreview && segments.find(segment => segment.id === composedPreview.preview?.segmentId);
   const composedPreviewStatus = visualPreviews.find(task => task.id === composedPreview?.id);
+  const composedVideo = useRef<HTMLVideoElement>(null);
+  const stalePreview = !!composedPreview && !composedPreviewStatus?.current && !composedPreviewStatus?.check;
+  useEffect(() => {
+    if (stalePreview) composedVideo.current?.pause();
+  }, [stalePreview]);
   const latestPreviews = segments.map(segment => latestPreviewTask(visualPreviews, segment.id)).filter(task => task !== undefined);
   const exportProblems = [...exportTasks.slice(-1), ...latestPreviews].filter(isTaskProblem);
-  const progress = taskProgress(speech, exportTasks, visualPreviews);
+  const progress = taskProgress(speechFailed ? undefined : speech, exportTasks, visualPreviews);
   const activeSpeech = speech?.tasks.find(task => task.state === 'running') ?? speech?.tasks.find(task => task.state === 'accepted');
   const speechOrder = segments.find(segment => segment.id === activeSpeech?.segmentId)?.order;
-  const speechLock = speech?.locked ? `${speechOrder == null ? '' : `片段 ${speechOrder} `}配音中，暂不能修改文案；可以继续阅读和试听` : '';
+  const speechLock = speechLocked ? `${speechOrder == null ? '' : `片段 ${speechOrder} `}配音中，暂不能修改文案；可以继续阅读和试听` : '';
   const lock = speechLock || (exports.exports?.locked ? '导出进行中，项目已锁定' : status?.taskLocked ? '制作任务进行中，项目已锁定' : status?.modification?.owner === 'codex' ? 'Codex 正在修改' : status?.modification?.owner === 'user' ? '用户正在编辑' : '');
   const historySegment = segments.find(segment => segment.id === audioHistory);
   const orderWidth = Math.max(compact ? 36 : 40, 20 + String(status?.snapshot.segments.length ?? 0).length * 8);
-  const actionReason = disabled ? (segmentDetail.acquiring ? '正在取得修改权' : composing ? '正在输入法选词' : lock || (serviceConnectionError ? '服务连接已断开' : !status || !speech ? '正在连接项目' : '请先结束编辑或等待项目解除占用')) : '';
+  const actionReason = disabled ? (segmentDetail.acquiring ? '正在取得修改权' : composing ? '正在输入法选词' : lock || (serviceConnectionError ? '服务连接已断开' : !status ? '正在连接项目' : '请先结束编辑或等待项目解除占用')) : '';
   const scriptLock = segmentDetail.canStart() ? '' : actionReason || lock || '暂不能编辑文案';
-  const actionsFor = (segment: Segment) => segmentActions({ segment, segments: status?.snapshot.segments ?? [], checkedIds: selectedIds, speech, reason: actionReason, draftText: segmentDetail.draft?.id === segment.id ? segmentDetail.draft.text : undefined });
+  const actionsFor = (segment: Segment) => segmentActions({ segment, segments: status?.snapshot.segments ?? [], checkedIds: selectedIds, speech, speechFailed, check: recordingCheck(segment.id), reason: actionReason, draftText: segmentDetail.draft?.id === segment.id ? segmentDetail.draft.text : undefined });
   const pauseInput = useRef<HTMLInputElement>(null);
   const closePause = () => focusReturns.close(returnFocus.current.pause, () => setPauseEditor(null));
   const savePause = () => {
@@ -743,7 +745,7 @@ export function App() {
     { headerName: narrow ? '素材' : '画面素材', colId: 'materials', width: narrow ? 46 : compact ? 66 : layout === 'medium' ? 112 : 128, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: compact ? 'px-1!' : 'px-2!', cellRenderer: SegmentMaterialsCell,
       cellRendererParams: { ...visualControls, actionsFor, segmentEditingBusy, suppressMouseEventHandling: cellControlMouse } },
     { headerName: '预览', colId: 'preview', width: layout === 'wide' ? 88 : narrow ? 36 : 40, pinned: 'right', lockPinned: true, cellClass: 'px-0!', headerClass: 'px-1!', headerComponent: SegmentPreviewHeader, cellRenderer: SegmentPreviewCell,
-      cellRendererParams: { showLabel: layout === 'wide', previews: visualPreviews, connected: !serviceConnectionError, suppressMouseEventHandling: cellControlMouse,
+      cellRendererParams: { showLabel: layout === 'wide', previews: visualPreviews, previewCheck, connected: !serviceConnectionError, suppressMouseEventHandling: cellControlMouse,
         play: (task: ExportTask, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); reportOperation('preview'); setComposedPreview(task); } } },
   ];
   const matchCount = activeMatch ? `${matchedIds.indexOf(activeMatch) + 1} / ${matchedIds.length}` : '';
@@ -837,17 +839,17 @@ export function App() {
     {detail === 'more' && <DetailPanel title="更多操作" className="w-[360px] gap-2 p-4" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
       <div className="flex flex-col gap-1 border-t border-input pt-2 [&_button]:h-10 [&_button]:justify-start [&_button]:gap-3 [&_button]:px-2 [&_button>svg:first-child]:text-primary [&_button>svg:last-child]:text-muted-foreground">
         <Button variant="ghost" className="disabled:pointer-events-auto" disabled={disabled} title={actionReason} onClick={() => setDetail('paste')}><ClipboardIcon aria-hidden />粘贴多行文案<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
-        <Button variant="ghost" disabled={!speech} onClick={() => setDetail('voice')}><SpeakerLoudIcon aria-hidden />声音设置<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
+        <Button variant="ghost" disabled={!speech || speechFailed} onClick={() => setDetail('voice')}><SpeakerLoudIcon aria-hidden />声音设置<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" disabled={!status || !!serviceConnectionError} onClick={() => { rememberOrigin(moreButton.current!, 'settings'); closeDetail(); setExportSettingsOpen(true); }}><GearIcon aria-hidden />导出设置<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" onClick={() => setDetail('tasks')}><ListBulletIcon aria-hidden />任务记录<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
       </div>
     </DetailPanel>}
-    {detail === 'voice' && speech && <VoicePanel speech={speech} disabled={disabled} reason={actionReason} busy={editState.busy}
+    {detail === 'voice' && speech && <VoicePanel speech={speech} disabled={disabled || speechFailed} reason={speechFailed ? '配音核对失败，正在自动重试。' : actionReason} busy={editState.busy}
       error={operationErrors.voice} onChange={voice => { void changeVoice(voice); }}
       onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
     {detail === 'tasks' && <DetailPanel title="任务记录" closeLabel="关闭任务记录" className="w-[600px]" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
       <div className="space-y-4">
-        <TaskDetails progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks} visualPreviews={visualPreviews}
+        <TaskDetails speechCheck={speechCheck} previewCheck={previewCheck} progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks} visualPreviews={visualPreviews}
           segments={segments} cancel={id => { void exports.run(id); }} cancelBusy={exports.busy}
           errors={[operationErrors.speech, exports.operationError, exports.connectionError].filter((message): message is string => !!message)}
           retry={requestSpeech} retryReason={segment => actionsFor(segment).generate.reason} />
@@ -866,7 +868,7 @@ export function App() {
         <div className="flex justify-end gap-2"><AlertDialogCancel>取消</AlertDialogCancel><Button disabled={disabled} onClick={() => { closeSpeechRetry(); if (speechRetry) void generateSpeech(speechRetry.segmentId, speechRetry); }}>确认重试</Button></div>
       </AlertDialogContent>
     </AlertDialog>
-    {audioHistory && <AudioHistoryPanel segmentId={audioHistory} order={historySegment?.order} speech={speech} retry={trigger => requestSpeech(audioHistory, trigger)} retryReason={historySegment ? actionsFor(historySegment).generate.reason : '片段已删除'} onClose={() => focusReturns.close(returnFocus.current.history, () => setAudioHistory(null))} restoreFocus={returnFocus.current.history} />}
+    {audioHistory && <AudioHistoryPanel check={speechCheck} segmentId={audioHistory} order={historySegment?.order} speech={speech} retry={trigger => requestSpeech(audioHistory, trigger)} retryReason={historySegment ? actionsFor(historySegment).generate.reason : '片段已删除'} onClose={() => focusReturns.close(returnFocus.current.history, () => setAudioHistory(null))} restoreFocus={returnFocus.current.history} />}
     {pauseEditor && <DetailPanel title="开口前停顿" className="w-[400px]" description={pauseEditor.error ? undefined : `片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} closeDisabled={segmentEditingBusy} onClose={closePause} restoreFocus={returnFocus.current.pause}
       footer={<>
         <Button variant="outline" disabled={segmentEditingBusy} onClick={closePause}>取消</Button>
@@ -925,8 +927,10 @@ export function App() {
     </DetailPanel>}
     {composedPreview && <DetailPanel title="片段合成预览" closeLabel="关闭预览" description={previewSegment ? `片段 ${previewSegment.order}` : undefined} className="w-[840px]" restoreWithinLayer onClose={() => focusReturns.close(returnFocus.current.preview, () => setComposedPreview(null))} restoreFocus={returnFocus.current.preview}>
       {composedPreviewStatus?.outputStatus === 'cleaned' ? <p role="status">{composedPreviewStatus.outputMessage}</p> : <>
-        {!composedPreviewStatus?.current && <p role="status" className="rounded-md bg-warning-surface p-2 text-warning">相关输入已变化，此预览待更新，请让 Codex 重新制作。</p>}
-        <video className="block max-h-[60dvh] w-full shrink-0 rounded-lg bg-ink" controls autoPlay src={composedPreview.output?.previewUrl ?? composedPreview.output?.url} onError={() => reportOperation('preview', '片段合成预览不可播放，请检查任务结果')} />
+        {segmentDetail.dirty && segmentDetail.draft?.id === composedPreview.preview?.segmentId && <p role="status">当前预览对应已保存的文案，未包含草稿</p>}
+        {composedPreviewStatus?.check && <p role="status">片段合成预览{composedPreviewStatus.check}</p>}
+        {stalePreview && <p role="status" className="rounded-md bg-warning-surface p-2 text-warning">相关输入已变化，此预览待更新，请让 Codex 重新制作。</p>}
+        <video className="block max-h-[60dvh] w-full shrink-0 rounded-lg bg-ink" ref={composedVideo} controls autoPlay src={composedPreview.output?.previewUrl ?? composedPreview.output?.url} onError={() => reportOperation('preview', '片段合成预览不可播放，请检查任务结果')} />
       </>}
       {operationErrors.preview && <p role="alert" className="rounded-md bg-error-surface p-2 text-destructive">{operationErrors.preview}</p>}
     </DetailPanel>}
@@ -1108,6 +1112,8 @@ export function App() {
         <span>{panelBusy ? '新版面板已准备，当前编辑或播放结束后可刷新。' : '新版面板已准备。'}</span>
         <Button variant="outline" size="sm" disabled={panelBusy} onClick={() => { void refreshPanel(); }}>刷新面板</Button>
       </p>}
+      {speechFailed && <p role="status" className="text-warning">配音核对失败，正在自动重试。</p>}
+      {previewFailed && <p role="status" className="text-warning">片段合成预览核对失败，正在自动重试。</p>}
       {panelUpdateError && <p role="alert">{panelUpdateError}</p>}
       {versionMismatch && <p role="alert" className="text-destructive">{versionIssue}</p>}
       {(error || segmentDetail.draftError || Object.values(operationErrors).some(Boolean) || exports.connectionError || exports.operationError || exportProblems.length > 0 || selectionState.includes('断开')) && <div className="mt-1 max-h-[22dvh] overflow-auto rounded-md border-l-2 border-destructive bg-error-surface px-3 py-1.5 leading-5 text-destructive" aria-label="操作异常">

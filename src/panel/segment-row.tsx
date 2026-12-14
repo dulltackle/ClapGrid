@@ -1,3 +1,4 @@
+import type { Check, ReviewedPreview } from './review-state.js';
 import { DragHandleDots2Icon, ImageIcon, PlusIcon, Cross2Icon, MinusIcon, EnterFullScreenIcon, TriangleRightIcon, Pencil1Icon, ReloadIcon, CrossCircledIcon, ExclamationTriangleIcon, MinusCircledIcon } from '@radix-ui/react-icons';
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { ICellRendererParams, IHeaderParams } from 'ag-grid-community';
@@ -128,11 +129,13 @@ export function SegmentPreviewHeader({ displayName, eGridHeader }: Pick<IHeaderP
   return <span className="flex size-full items-center justify-center" title={previewLabel}>{displayName}</span>;
 }
 
-function segmentPreviewState(segment: Segment, previews: ExportTask[]) {
+function segmentPreviewState(segment: Segment, previews: ReviewedPreview[], previewCheck?: Check) {
   const latest = latestPreviewTask(previews, segment.id);
   if (latest && isTaskInProgress(latest)) return { label: '制作中', reason: latest.message, Icon: ReloadIcon, color: 'text-running' };
   if (latest && isTaskProblem(latest)) return { label: '失败', reason: latest.message, Icon: CrossCircledIcon, color: 'text-destructive' };
   const result = previews.filter(task => task.preview?.segmentId === segment.id && task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).at(-1);
+  const check = result ? result.check : previewCheck;
+  if (check) return { label: check, reason: '暂不可播放', Icon: ReloadIcon, color: check === '正在核对' ? 'text-running' : 'text-warning' };
   if (result?.current && result.output) return { label: '已就绪', reason: result.preview?.subtitleIssue, Icon: TriangleRightIcon, color: 'text-ok', ready: result };
   if (result) return { label: '待更新', reason: result.outputMessage ?? (result.outputStatus === 'cleaned' ? exportFileCleanedMessage : '相关输入已变化'), Icon: ExclamationTriangleIcon, color: 'text-warning' };
   const reason = !segment.composition ? '等待 agent 编排'
@@ -140,12 +143,12 @@ function segmentPreviewState(segment: Segment, previews: ExportTask[]) {
   return { label: '未生成', reason, Icon: MinusCircledIcon, color: 'text-muted-foreground' };
 }
 
-export function SegmentPreviewCell({ data, previews, connected, play, showLabel }: {
-  data?: Segment; previews: ExportTask[]; connected: boolean; showLabel: boolean;
+export function SegmentPreviewCell({ data, previews, previewCheck, connected, play, showLabel }: {
+  data?: Segment; previews: ReviewedPreview[]; previewCheck?: Check; connected: boolean; showLabel: boolean;
   play: (task: ExportTask, trigger: HTMLButtonElement) => void;
 }) {
   if (!data) return null;
-  const { label, reason, Icon, color, ready } = segmentPreviewState(data, previews);
+  const { label, reason, Icon, color, ready } = segmentPreviewState(data, previews, previewCheck);
   const description = [`片段 ${data.order} 的${previewLabel}`, label, reason, !connected && '服务连接已断开'].filter(Boolean).join('，');
   return <div className="flex justify-center pt-2">
     <Button variant="ghost" size="icon-sm" data-row-entry="composed-preview" className={`gap-1 text-xs disabled:pointer-events-auto disabled:opacity-100 disabled:hover:bg-transparent ${color} ${showLabel ? 'w-auto px-2' : ''} ${ready ? 'bg-ok-surface hover:bg-ok/15 hover:text-ok' : ''}`}

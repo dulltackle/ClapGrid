@@ -1,3 +1,4 @@
+import { preparePreview } from './helpers/preview.js';
 import { test, expect } from './helpers/media-project.js';
 import { codexClient, panelClient, querySpeech, queryVisualContext, queryVisualPreviews } from '../src/shared/client.js';
 import type { ExportTask } from '../src/shared/contracts.js';
@@ -120,20 +121,26 @@ test('窄侧栏从行末播放片段合成预览，断线或待更新时保留�
   await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(preview).toBeFocused();
-  await page.route('**/api/visual-previews', route => route.abort());
+  await page.route('**/api/status', route => route.abort());
   await expect(preview).toHaveAccessibleName(/已就绪.*服务连接已断开/);
   await expect(preview).toBeDisabled();
   await preview.evaluate(button => (button as HTMLButtonElement).click());
   await expect(dialog).toHaveCount(0);
-  await page.unroute('**/api/visual-previews');
+  await page.unroute('**/api/status');
   await expect(preview).toBeEnabled();
   await preview.click();
   await expect(dialog).not.toContainText('预览不含字幕');
   const previewTask = (await queryVisualPreviews(project.url)).tasks[0]!;
   await expect(dialog.locator('video')).toHaveAttribute('src', (previewTask.output?.previewUrl ?? previewTask.output?.url)!);
   await expect.poll(() => dialog.locator('video').evaluate(node => (node as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+  const video = dialog.locator('video');
+  await video.evaluate(async (element: HTMLVideoElement) => { element.loop = true; await element.play(); });
   await project.modify({ changes: [{ kind: 'edit', expected: (await project.status()).snapshot.segments[0]!, text: '改为特写' }] });
   await expect(dialog).toContainText('此预览待更新');
+  await expect(video).toHaveJSProperty('paused', true, { timeout: 1500 });
+  await video.evaluate((element: HTMLVideoElement) => element.play());
+  await page.waitForResponse('**/api/visual-previews');
+  await expect(video).toHaveJSProperty('paused', false);
   await page.keyboard.press('Escape');
   await expect(preview).toHaveAccessibleName(/待更新，相关输入已变化/);
   await expect(preview).toBeDisabled();
@@ -144,8 +151,10 @@ test('窄侧栏从行末播放片段合成预览，断线或待更新时保留�
   await expect(tray.getByRole('status')).toHaveCount(0);
 });
 
-test('行末图标区分预览状态，取消任务保留底层状态', async ({ page, project }, testInfo) => {
+test('行末图标区分预览状态，取消任务保留底层状态', async ({ page, project, mediaFiles }, testInfo) => {
   const segments = await project.seed(['当前结果', '制作中', '最新失败', '任务中断', '文件已清理', '尚无编排']);
+  const original = await preparePreview(project, mediaFiles.video, segments[0]!);
+  const readyPreview = (await queryVisualPreviews(project.url)).tasks.find(task => task.id === original.id)!;
   const task = (row: number, state: ExportTask['state'], fields: Partial<ExportTask> = {}): ExportTask => ({
     id: crypto.randomUUID(), createdAt: new Date().toISOString(), state, message: state, completed: 0, total: 1,
     issues: [], warnings: [], preview: { segmentId: segments[row - 1]!, input: '' }, ...fields,
@@ -153,7 +162,7 @@ test('行末图标区分预览状态，取消任务保留底层状态', async ({
   const ready = (row: number) => task(row, 'succeeded', { current: true, output: { path: 'preview.mp4', url: '/preview.mp4' } });
   let active: ExportTask['state'] = 'accepted';
   await page.route('**/api/visual-previews', route => route.fulfill({ json: { locked: true, tasks: [
-    ready(1), task(1, 'cancelled'), ready(2), task(2, active, { message: active }),
+    readyPreview, task(1, 'cancelled'), ready(2), task(2, active, { message: active }),
     ready(3), task(3, 'failed', { message: '合成编码失败', issues: [{ field: 'video', order: 3, message: '无法读取画面图层' }] }), task(3, 'cancelled'),
     task(4, 'interrupted', { message: '服务退出时中断' }),
     task(5, 'succeeded', { current: false, outputStatus: 'cleaned', outputMessage: '文件已清理' }), task(5, 'cancelled'),

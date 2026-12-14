@@ -1,3 +1,4 @@
+import type { Check, ReviewedPreview } from './review-state.js';
 import { CheckCircledIcon, ExclamationTriangleIcon, ListBulletIcon, ReloadIcon } from '@radix-ui/react-icons';
 import { Button } from '@/components/ui/index.js';
 import { panelServiceUrl } from './service-url.js';
@@ -60,12 +61,14 @@ export function latestPreviewTask(previews: ExportTask[], segmentId: string) {
 
 function formatLoudnessValue(value: number) { return value.toFixed(1).replace('-', '−'); }
 
-export function TaskDetails({ progress, speechProblems, exportProblems, exportTasks, visualPreviews, segments, cancel, cancelBusy, errors, retry, retryReason }: {
+export function TaskDetails({ speechCheck, previewCheck, progress, speechProblems, exportProblems, exportTasks, visualPreviews, segments, cancel, cancelBusy, errors, retry, retryReason }: {
+  speechCheck?: Check;
+  previewCheck?: Check;
   progress: Progress[];
   speechProblems: { task: SpeechTask; segment: Segment }[];
   exportProblems: ExportTask[];
   exportTasks: ExportTask[];
-  visualPreviews: ExportTask[];
+  visualPreviews: ReviewedPreview[];
   segments: Segment[];
   cancel: (id: string) => void;
   cancelBusy: boolean;
@@ -75,7 +78,7 @@ export function TaskDetails({ progress, speechProblems, exportProblems, exportTa
 }) {
   const completed = exportTasks.filter(task => task.state === 'succeeded' && task.output).reverse();
   const completedPreviews = visualPreviews.filter(task => task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).reverse();
-  if (!errors.length && !progress.length && !speechProblems.length && !exportProblems.length && !completed.length && !completedPreviews.length) return (
+  if (!speechCheck && !previewCheck && !errors.length && !progress.length && !speechProblems.length && !exportProblems.length && !completed.length && !completedPreviews.length) return (
     <div className="flex flex-col items-center gap-2 rounded-lg bg-muted px-3 py-6 text-muted-foreground">
       <ListBulletIcon aria-hidden className="size-6" />
       <p className="text-base font-medium text-foreground">暂无任务记录</p>
@@ -83,6 +86,8 @@ export function TaskDetails({ progress, speechProblems, exportProblems, exportTa
     </div>
   );
   return <>
+    {speechCheck && <p role="status">配音{speechCheck}</p>}
+    {previewCheck && <p role="status">片段合成预览{previewCheck}</p>}
     {progress.length > 0 && <section aria-label="进行中" className="flex flex-col gap-2">
       <h3 className="m-0 text-sm font-semibold">进行中</h3>
       {progress.map(({ label, task }) => <div key={task?.id ?? 'speech'} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-row-selected px-3 py-2 tabular-nums">
@@ -132,7 +137,7 @@ export function TaskDetails({ progress, speechProblems, exportProblems, exportTa
         return <article key={task.id} className="space-y-1 rounded-lg border border-input px-3 py-2">
           <div className="flex flex-wrap items-center justify-between gap-x-2">
             <h4 className={`flex items-center gap-1.5 text-sm font-medium ${ready ? 'text-ok' : 'text-warning'}`}>
-              <Icon aria-hidden />{order === undefined ? '片段' : `片段 ${order} `}合成 · {ready ? '已就绪' : '待更新'}
+              <Icon aria-hidden />{order === undefined ? '片段' : `片段 ${order} `}合成 · {task.check ?? (ready ? '已就绪' : '待更新')}
             </h4>
             <time className="text-xs tabular-nums text-muted-foreground" dateTime={task.createdAt}>{new Date(task.createdAt).toLocaleString('zh-CN')}</time>
           </div>

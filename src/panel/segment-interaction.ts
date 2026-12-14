@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { GridApi } from 'ag-grid-community';
-import { querySpeech, queryStatus, saveSegment } from '../shared/client.js';
+import { queryStatus, saveSegment } from '../shared/client.js';
 import { panelServiceUrl } from './service-url.js';
-import type { Segment, ServiceStatus, SpeechStatus } from '../shared/contracts.js';
+import type { Segment, ServiceStatus } from '../shared/contracts.js';
 import type { HandoffMessage, HandoffResult } from '../shared/edit-handoff.js';
 import type { FocusIntent, segmentFocusCoordinator } from './dialog-focus.js';
 import type { ProjectEditing } from './project-editing.js';
@@ -34,9 +34,9 @@ const digestText = async (text: string) => {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 };
 
-export function useSegmentInteraction({ editing, status, accept, acceptSpeech, canEdit, connectionError, bindingUnavailable, failed, navigation, focus, grid }: {
+export function useSegmentInteraction({ editing, status, accept, canEdit, connectionError, bindingUnavailable, failed, navigation, focus, grid }: {
   editing: ProjectEditing; status: ServiceStatus | undefined; accept: (status: ServiceStatus) => void;
-  acceptSpeech: (speech: SpeechStatus) => void; connectionError?: Error; bindingUnavailable: boolean;
+  connectionError?: Error; bindingUnavailable: boolean;
   canEdit: () => boolean; grid: () => GridApi<Segment> | null; failed: (error: Error) => void;
   navigation: SegmentNavigation; focus: ReturnType<typeof segmentFocusCoordinator>;
 }) {
@@ -222,10 +222,9 @@ export function useSegmentInteraction({ editing, status, accept, acceptSpeech, c
     let result: ServiceStatus | undefined;
     await editing.save('segments', { retain }, async (token, action) => {
       const next = await saveSegment(panelServiceUrl(), { id: value.id, text: value.text }, token, handoff);
-      const speech = handoff ? undefined : await querySpeech(panelServiceUrl()).catch(() => undefined);
       action.apply(() => {
         ownedSnapshot.current = next;
-        focus.acceptGridUpdate(() => { latest.current.accept(next); if (speech) acceptSpeech(speech); });
+        focus.acceptGridUpdate(() => latest.current.accept(next));
         result = next;
       });
     }, cause => {

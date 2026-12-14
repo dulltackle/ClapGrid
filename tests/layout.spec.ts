@@ -363,7 +363,7 @@ test('鼠标取消勾选后恢复普通行背景且保留键盘焦点可见性',
 
 for(const [width,height] of [[780,579],[541,579],[420,360]])test(`五类配音状态下按钮与文字完整可见 ${width}×${height}`,async({page,project})=>{
  const ids=await project.seed(Array.from({length:5},(_,i)=>`配音布局${i}`));
- await page.route('**/api/speech',async route=>{await route.fulfill({json:{configured:true,locked:false,voice:{speaker:'voice',speechRate:0},operations:[],tasks:[{id:'running',requestId:'r0',segmentId:ids[2],state:'running',message:'正在生成'},{id:'failed',requestId:'r1',segmentId:ids[4],state:'failed',message:'生成失败'}],audio:[0,1].map(i=>({segmentId:ids[i],taskId:'a'+i,valid:i===0,url:'/not-played.wav',createdAt:'2026-10-09T00:00:00Z',input:{text:'文案'}}))}});});
+ await page.route('**/api/speech',async route=>{await route.fulfill({json:{configured:true,locked:false,voice:{speaker:'voice',speechRate:0},operations:[],tasks:[{id:'running',requestId:'r0',segmentId:ids[2],state:'running',message:'正在生成'},{id:'failed',requestId:'r1',segmentId:ids[4],state:'failed',message:'生成失败'}],audio:[0,1].map(i=>({segmentId:ids[i],taskId:'a'+i,valid:i===0,url:'/not-played.wav',createdAt:'2026-10-09T00:00:00Z',input:{text:i===0?'配音布局0':'文案',voice:{speaker:'voice',speechRate:0}}}))}});});
  await page.setViewportSize({width:width!,height:height!});await page.goto(project.url);
  for(const [i,label] of ['试听','待更新','生成中…','生成配音','生成失败，查看错误说明'].entries()){
  const region=page.getByRole('region',{name:`片段 ${i+1} 配音`,exact:true});await region.scrollIntoViewIfNeeded();
