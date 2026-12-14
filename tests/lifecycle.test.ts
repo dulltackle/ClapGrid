@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { beginEdit, queryStatus, submitSpeech, modifyBatch, querySpeech, submitSpeechBatch } from '../src/shared/client.js';
+import { panelClient, beginEdit, queryStatus, modifyBatch, querySpeech } from '../src/shared/client.js';
 
 test('普通编辑不是后台任务，默认退出仍能释放修改权并停止', async ({ createDirectory, startService }) => {
   const root = createDirectory(join(tmpdir(), 'clapgrid-edit-stop-'));
@@ -37,7 +37,7 @@ test('退出服务默认保持配音与锁，明确中断后重开保留同一�
   await modifyBatch(service.url, { changes: [{ kind: 'add', text: '服务退出保护' }] });
   const before = await queryStatus(service.url);
   const request = { requestId: randomUUID(), segmentId: before.snapshot.segments[0]!.id };
-  const task = await submitSpeech(service.url, request);
+  const task = await panelClient(service.url).submitSpeech(request);
   const stop = (interrupt: boolean, instanceId = before.instanceId) => fetch(`${service.url}/api/service/stop`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instanceId, interrupt }),
   });
@@ -46,7 +46,7 @@ test('退出服务默认保持配音与锁，明确中断后重开保留同一�
   assert.equal(kept.status, 200);
   assert.equal((await kept.json()).outcome, 'kept');
   assert.equal((await queryStatus(service.url)).taskLocked, true);
-  assert.equal((await submitSpeech(service.url, request)).id, task.id);
+  assert.equal((await panelClient(service.url).submitSpeech(request)).id, task.id);
   assert.equal((await stop(true)).status, 200);
   await service.close();
   const reopened = await startService(options);
@@ -86,7 +86,7 @@ test('批量部分完成后中断保留成功音频，运行项提示结果未�
   await modifyBatch(url, { changes: ['已完成', '结果未知', '未发送'].map(text => ({ kind: 'add' as const, text })) });
   const status = await queryStatus(url);
   const request = { requestId: randomUUID(), mode: 'generate' as const, scope: { kind: 'ids' as const, ids: status.snapshot.segments.map(segment => segment.id) } };
-  const batch = await submitSpeechBatch(url, request);
+  const batch = await panelClient(url).submitSpeechBatch(request);
   await expect.poll(() => calls < 2).toBeFalsy();
   assert.equal(calls, 2);
   const before = await querySpeech(url);
@@ -99,7 +99,7 @@ test('批量部分完成后中断保留成功音频，运行项提示结果未�
     assert.equal(reopenedEntry.snapshot.project.id, opened.snapshot.project.id);
     assert.notEqual(reopenedEntry.instanceId, opened.instanceId);
     assert.equal((await querySpeech(reopenedUrl)).tasks.length, 3, '重开不会追加配音任务');
-    const result = await submitSpeechBatch(reopenedUrl, request);
+    const result = await panelClient(reopenedUrl).submitSpeechBatch(request);
     assert.equal(result.id, batch.id);
     assert.deepEqual([result.summary.succeeded, result.summary.interrupted, result.summary.pending], [1, 2, 0]);
     assert.match(result.results[1]!.message, /可能已计费/);

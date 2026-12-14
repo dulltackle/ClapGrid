@@ -2,7 +2,7 @@ import { panelServiceUrl } from './service-url.js';
 import { Button, Input, NativeSelect } from '@/components/ui/index.js';
 import { DetailPanel, useSettingsFocus } from './detail-panel.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { queryExportSettings, saveExportSettings, setBackgroundMusic } from '../shared/client.js';
+import { panelClient, queryExportSettings } from '../shared/client.js';
 import type { ExportSettings, ExportStatus, ServiceStatus } from '../shared/contracts.js';
 import type { ProjectEditing } from './project-editing.js';
 
@@ -47,12 +47,12 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
     }, error => { setMessage(`保存失败：${error.message}`); reportError(`保存失败：${error.message}`); });
   const save = (settings: ExportSettings) => {
     if (JSON.stringify(settings) === JSON.stringify(draft)) return;
-    return persist(token => saveExportSettings(panelServiceUrl(), { expected: draft, settings }, token));
+    return persist(token => panelClient(panelServiceUrl()).saveExportSettings({ expected: draft, settings }, token));
   };
   const music = status.snapshot.backgroundMusic;
   const saveMusic = (file: File | null) => persist((token, signal) => {
     const expected = music?.id ?? null;
-    return setBackgroundMusic(panelServiceUrl(), file ? { expected, file } : { expected, sourcePath: null }, token, signal);
+    return panelClient(panelServiceUrl()).setBackgroundMusic(file ? { expected, file } : { expected, sourcePath: null }, token, signal);
   });
   const close = async () => {
     if (!owns || await editing.cancel('settings')) onClose();

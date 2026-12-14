@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { panelTheme } from './helpers/theme-contract.js';
 import { test, expect } from './helpers/media-project.js';
-import { importVideo, querySpeech, submitSpeech } from '../src/shared/client.js';
+import { codexClient, panelClient, querySpeech } from '../src/shared/client.js';
 
 test('极窄面板试听旧配音时，进度、停顿、菜单和素材都在行内', async ({ page, project }, testInfo) => {
   const [id] = await project.seed(['清晨', '第二句']);
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   const current = async () => (await project.status()).snapshot.segments[0]!;
   await project.modify({ changes: [{ kind: 'pause', expected: await current(), seconds: 1.23 }] });
@@ -38,9 +38,9 @@ for (const environment of ['wide', 'compact', 'touch'] as const) test.describe(e
   test.use({ viewport: environment === 'wide' ? { width: 1200, height: 800 } : { width: 780, height: 579 }, hasTouch: environment === 'touch', isMobile: environment === 'touch' });
   test('悬浮素材卡键盘添加与移出，试听拖动与键盘进度，全表单条播放', async ({ page, project, mediaFiles }) => {
     const [a, b] = await project.seed(['A', 'B']);
-    const { asset } = await importVideo(project.url, mediaFiles.video);
+    const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
     for (const id of [a!, b!]) {
-      await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id });
+      await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id });
       await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
     }
     await page.goto(project.url);
@@ -137,7 +137,7 @@ test('结果未知错误可点击查看，重试提示可能计费且取消不�
 
 test('外部为正在试听的片段配音时仍可控制试听并从键盘退出', async ({ page, project, speechControl }) => {
   const [id] = await project.seed(['A']);
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   await page.goto(project.url);
   await page.getByRole('button', { name: '试听', exact: true }).press('Enter');
@@ -146,7 +146,7 @@ test('外部为正在试听的片段配音时仍可控制试听并从键盘退�
   await page.keyboard.press('Enter');
   speechControl.mode = 'pending';
   try {
-    await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+    await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
     await expect(page.getByRole('button', { name: '生成中…', exact: true })).toBeDisabled();
     await expect(page.getByRole('button', { name: '继续试听', exact: true })).toBeFocused();
     await page.keyboard.press('Escape');
@@ -158,13 +158,13 @@ test('外部为正在试听的片段配音时仍可控制试听并从键盘退�
 
 test('780px 下旧配音仍在试听时，失败说明和配音菜单均可点击', async ({ page, project, speechControl }) => {
   const [id] = await project.seed(['保留试听']);
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   await page.setViewportSize({ width: 780, height: 579 }); await page.goto(project.url);
   await page.getByRole('button', { name: '试听', exact: true }).press('Enter');
   await page.getByRole('button', { name: '暂停试听', exact: true }).press('Enter');
   speechControl.mode = 'failure';
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect(page.getByRole('button', { name: '生成失败，查看错误说明' })).toBeVisible();
   await expect(page.getByRole('slider', { name: '配音进度' })).toBeVisible();
   const menu = page.getByRole('button', { name: '片段 1 配音更多操作' });

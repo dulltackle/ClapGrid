@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from './helpers/media-project.js';
-import { querySpeech, submitSpeech } from '../src/shared/client.js';
+import { panelClient, querySpeech } from '../src/shared/client.js';
 import { holdResponse } from './helpers/response-gate.js';
 
 // Chrome 131 的交集矩形会取整；允许亚像素误差，整像素裁切仍会失败。
@@ -102,7 +102,7 @@ test('Alt+Enter 原位保存；组合输入时不触发两种保存快捷键', a
 
 test('原位保存文案后，旧配音立即显示待更新', async ({ page, project }) => {
   const [id] = await project.seed(['配音文案']);
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).audio.length).toBe(1);
   await page.goto(project.url);
   await expect(page.getByRole('button', { name: '试听', exact: true })).toBeVisible();
@@ -144,13 +144,13 @@ test('表格行焦点支持方向键、两种菜单键和两个编辑入口', as
 test('配音锁定时顶部说明持续可见，仍能键盘播放有效和旧配音', async ({ page, project, speechControl }) => {
   const [valid, stale] = await project.seed(['有配音的片段', '将更新的片段']);
   for (const segmentId of [valid!, stale!]) {
-    await submitSpeech(project.url, { requestId: randomUUID(), segmentId });
+    await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId });
     await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   }
   const previous = (await project.status()).snapshot.segments[1]!;
   await project.modify({ changes: [{ kind: 'edit', expected: previous, text: '已更新的片段' }] });
   speechControl.mode = 'pending';
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: stale! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: stale! });
   try {
     await page.goto(project.url);
     const status = page.getByText('片段 2 配音中，暂不能修改文案；可以继续阅读和试听', { exact: true });

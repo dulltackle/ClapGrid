@@ -5,11 +5,11 @@ import { readHostWorkspace, hostThreadId } from '../host-workspace.js';
 import { bindWorkspace } from '../workspace-service.js';
 import { z } from 'zod';
 import { setBackgroundMusicSchema } from '../shared/contracts.js';
-import { prepareEdit, setBackgroundMusic } from '../shared/client.js';
+import { prepareEdit } from '../shared/client.js';
 import { checkPageSchema, pageFramesSchema, contactSheetSchema, exportTaskRequestSchema, submitExportSchema, speechBatchSchema, updateExportSettingsSchema, submitSpeechSchema, voiceSchema, importPageSchema, setProjectStyleSchema, importMaterialSchema, importVideoSchema, batchSchema, segmentQuerySchema, scopedOperationSchema } from '../shared/contracts.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { RootsListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
-import { checkPage, pageFrames, contactSheet, importStyle, setProjectStyle, importPage, queryVisualContext, importMaterial, previewSegment, queryVisualPreviews, submitExport, queryExports, cancelExport, submitSpeechBatch, queryExportSettings, saveExportSettings, localServiceUrl, querySpeech, submitSpeech, setVoice, queryStatus, importVideo, modifyBatch, querySegments, processSegments } from '../shared/client.js';
+import { codexClient, contactSheet, importStyle, setProjectStyle, importPage, queryVisualContext, queryVisualPreviews, queryExports, cancelExport, queryExportSettings, localServiceUrl, querySpeech, queryStatus, modifyBatch, querySegments, processSegments } from '../shared/client.js';
 
 export function createBusinessMcp(url?: string) {
   const baseUrl = url === undefined ? undefined : localServiceUrl(url);
@@ -168,14 +168,14 @@ export function createBusinessMcp(url?: string) {
     description: '交接同一聊天的原位文案后，锁定项目并对当前口播片段的页面图层执行制作者自检，返回文字停留、出框、字幕遮挡和跨实例确定性警告。layerIndex 是编排 layers 的零基下标，省略则检查所有页面图层。文字和确定性检查的时间以图层起点为零，无 TEXTS(t) 时文字未检查。每层 cueAlignment 核对可选 CUES 的关键动作，t 为图层局部秒数，segmentTime 和 speechTime 为片段内秒数，delta 为动作减配音的偏差，绝对值超过 0.2 秒时警告。即使结果为 passed，也要逐条核对 text.incidental。自检不阻止预览，结果不属于审阅证据。',
     inputSchema: checkPageSchema,
   }, async (input, extra) => {
-    try { const result = await checkPage(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await codexClient(await connection(extra._meta)).checkPage(input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_page_frames', {
     description: '交接同一聊天的原位文案后，锁定项目并从一个页面图层抽取最多 60 张 PNG（透明图层保留透明），返回图层局部时间和项目缓存绝对路径。sampling 传 {times:[…]} 或 {from,to,interval}。时间为图层局部秒数，须在 [0, DUR) 内。区间要求 from 不大于 to 且 interval 大于 0，从 from 采样至不超过 to 的最后一个等间隔时间点。多个页面图层时须用 layerIndex 指定编排 layers 的零基下标。',
     inputSchema: pageFramesSchema,
   }, async (input, extra) => {
-    try { const result = await pageFrames(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await codexClient(await connection(extra._meta)).pageFrames(input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_contact_sheet', {
@@ -190,7 +190,7 @@ export function createBusinessMcp(url?: string) {
     description: '导入用户指定的原生 PNG（含透明）、JPEG 或视频，复制原件到项目并返回素材身份。sourcePath 为用户指定的文件绝对路径，也可使用本回合 imagegen 工具返回的 savedPath，此路径来自工具输出，无需扫描或猜测。可附带 derivation 声明派生来源，记录 method（generate/edit/matte）、executor（Codex 生图填 codex-imagegen）、实际 model、prompt 和 inputs（本项目的直接输入素材 ID，纯文字生图填空数组）。时间由服务记录。不自动关联或编排。',
     inputSchema: importMaterialSchema,
   }, async (input, extra) => {
-    try { const result = await importMaterial(await connection(extra._meta), input, undefined, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await codexClient(await connection(extra._meta)).importMaterial(input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_visual_context', {
@@ -205,7 +205,7 @@ export function createBusinessMcp(url?: string) {
     description: '请求本句真实合成，返回任务标识不代表成功。先用 clapgrid_visual_context 查询本句素材及片段时长，再提交 materials 归属及 composition 编排；需要有效配音和覆盖片段时长的编排。通过 clapgrid_visual_previews 查询终态，仅 succeeded 且 current 才可审阅。普通素材制作请求默认完成准备、编排和预览；明确先准备素材时不调用本工具。取消使用 clapgrid_cancel_export。',
     inputSchema: z.object({ segmentId: z.uuid() }).strict(),
   }, async (input, extra) => {
-    try { const result = await previewSegment(await connection(extra._meta), input.segmentId, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await codexClient(await connection(extra._meta)).previewSegment(input.segmentId, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_visual_previews', {
@@ -221,7 +221,7 @@ export function createBusinessMcp(url?: string) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async (input, extra) => {
     try {
-      const result = await importVideo(await connection(extra._meta), input.sourcePath, undefined, extra.signal);
+      const result = await codexClient(await connection(extra._meta)).importVideo(input.sourcePath, extra.signal);
       return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : '导入失败，请查询项目确认结果' }] };
@@ -232,7 +232,7 @@ export function createBusinessMcp(url?: string) {
     inputSchema: submitSpeechSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   }, async (input, extra) => {
-    try { const result = await submitSpeech(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await codexClient(await connection(extra._meta)).submitSpeech(input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_submit_speech_batch', {
@@ -240,7 +240,7 @@ export function createBusinessMcp(url?: string) {
     inputSchema: speechBatchSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   }, async (input, extra) => {
-    try { const result = await submitSpeechBatch(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await codexClient(await connection(extra._meta)).submitSpeechBatch(input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_speech_status', {
@@ -254,7 +254,7 @@ export function createBusinessMcp(url?: string) {
     description: '保存项目统一音色和语速（speechRate 整数 -50 至 100，0 为原速）。先交接同一聊天的原位文案。其他编辑占用或任务锁期间拒绝。不自动生成配音。',
     inputSchema: voiceSchema, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (input, extra) => {
-    try { const result = await setVoice(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await codexClient(await connection(extra._meta)).setVoice(input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_export_settings', {
@@ -268,21 +268,21 @@ export function createBusinessMcp(url?: string) {
     description: '修改并自动保存全片导出设置，必须携带查询所得 expected 与完整 settings。编码 libx264/mpeg4；帧率 24/25/30/50/60。取得普通修改权后重读并拒绝过时设置，任务锁期间拒绝；不生成配音或修改已有成片。',
     inputSchema: updateExportSettingsSchema, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async (input, extra) => {
-    try { const result = await saveExportSettings(await connection(extra._meta), input, undefined, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await codexClient(await connection(extra._meta)).saveExportSettings(input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_set_background_music', {
     description: '设置仅在全片导出时混入的一条项目背景乐。expected 填查询所得背景乐 ID，未设置时填 null。sourcePath 填用户明确指定的本机音频绝对路径，文件会复制到项目；填 null 移除设置并保留素材文件。任务锁期间拒绝修改。',
     inputSchema: setBackgroundMusicSchema, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async (input, extra) => {
-    try { const result = await setBackgroundMusic(await connection(extra._meta), input, undefined, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await codexClient(await connection(extra._meta)).setBackgroundMusic(input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_submit_export', {
     description: '先交接同一聊天的原位文案，再按项目顺序导出完整粗剪，筛选及勾选不改变范围。同项目运行期间重发返回已有任务。已受理后用 clapgrid_export_status 查询校验与终态，向用户汇总配音待更新等问题及对应片段。校验失败不跳片段、不自动配音。每次成功生成新文件。',
     inputSchema: submitExportSchema, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async (_input, extra) => {
-    try { const result = await submitExport(await connection(extra._meta), extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { ...result } }; }
+    try { const result = await codexClient(await connection(extra._meta)).submitExport(extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { ...result } }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: `${(error as Error).message}；请先查询导出任务确认是否已受理` }] }; }
   });
   server.registerTool('clapgrid_export_status', {

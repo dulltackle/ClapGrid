@@ -3,14 +3,14 @@ import { mergeTests } from '@playwright/test';
 import { test as mediaTest, expect } from './helpers/media-project.js';
 import { test as refreshTest } from './helpers/refresh-project.js';
 const test = mergeTests(mediaTest, refreshTest);
-import { importVideo, querySpeech, submitSpeech } from '../src/shared/client.js';
+import { codexClient, panelClient, querySpeech } from '../src/shared/client.js';
 
 // HTTP/媒体边界只制造失败；页面、AG Grid、任务与项目仍走真实路径。
 test('配音、声音设置、视频关联、预览与音频错误独立于草稿保存状态', async ({ page, project, mediaFiles }) => {
   const [id] = await project.seed(['原文']);
-  const { asset } = await importVideo(project.url, mediaFiles.video);
+  const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
   await project.modify({ changes: [{ kind: 'video', expected: (await project.status()).snapshot.segments[0]!, assetId: asset.id, start: 0 }] });
-  await submitSpeech(project.url, { requestId: randomUUID(), segmentId: id! });
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).audio.length).toBe(1);
   await page.route('**/api/speech/audio/*', route => route.fulfill({ status: 404, body: 'missing audio' }));
   await page.route('**/api/media/*/preview', route => route.fulfill({ status: 404, body: 'missing preview' }));

@@ -1,6 +1,7 @@
+import { projectRoutes } from './project-routes.js';
 import { statusSchema, type ServiceStatus, type Batch, type BatchResult, queryResultSchema, type SegmentScope, type ScopedOperation } from './contracts.js';
-import type { BackgroundMusic, SetBackgroundMusic } from './contracts.js';
-import { handoffMessageSchema, type HandoffMessage, type HandoffResult } from './edit-handoff.js';
+import type { BackgroundMusic, SetBackgroundMusic, UpdateExportSettings, ImportMaterial, RenameMaterial } from './contracts.js';
+import { HANDOFF_MS, handoffMessageSchema, type HandoffMessage, type HandoffResult } from './edit-handoff.js';
 
 export async function queryStatus(baseUrl: string): Promise<ServiceStatus> {
   const response = await fetch(`${baseUrl}/api/status`, { signal: AbortSignal.timeout(3000), redirect: 'error' });
@@ -19,10 +20,15 @@ export function localServiceUrl(value = 'http://127.0.0.1:48762'): string {
   return url.origin;
 }
 
+function requireEditToken(token: string) {
+  if (typeof token !== 'string' || !token.trim()) throw new Error('缺少修改权凭据，请重新取得修改权。');
+  return token;
+}
+
 /** 成功响应表示事务已提交；超时/断线的结果未知，不自动重发。 */
 export async function saveSegment(baseUrl: string, change: { text: string; id?: string }, token: string, handoff?: { id: string; baseHash: string }): Promise<ServiceStatus> {
-  const response = await fetch(`${baseUrl}/api/segments/${change.id ? 'edit' : 'add'}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Edit-Token': token, ...(handoff ? { 'X-Edit-Handoff': handoff.id } : {}) },
+  const response = await fetch(`${baseUrl}${change.id ? projectRoutes.editSegment.panel : projectRoutes.addSegment.panel}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Edit-Token': requireEditToken(token), ...(handoff ? { 'X-Edit-Handoff': handoff.id } : {}) },
     body: JSON.stringify(handoff ? { ...change, baseHash: handoff.baseHash } : change), signal: AbortSignal.timeout(5000), redirect: 'error',
   });
   if (!response.ok) {
@@ -37,7 +43,7 @@ function checksMedia(batch: Batch) {
 }
 
 export async function modifyBatch(baseUrl: string, batch: Batch, signal?: AbortSignal): Promise<BatchResult> {
-  const response = await fetch(`${baseUrl}/api/codex/modify`, {
+  const response = await fetch(`${baseUrl}${projectRoutes.modifyBatch.codex}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(batch),
     signal: signal ?? (checksMedia(batch) ? undefined : AbortSignal.timeout(30000)), redirect: 'error',
   });
@@ -86,7 +92,6 @@ export async function beginEdit(baseUrl: string, inline?: { tableId: string; dra
   finally { clearTimeout(timeout); }
 }
 
-
 async function postJson(baseUrl: string, path: string, input: unknown, token?: string, signal?: AbortSignal | null) {
   const response = await fetch(`${baseUrl}${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Edit-Token': token } : {}) },
@@ -98,18 +103,18 @@ async function postJson(baseUrl: string, path: string, input: unknown, token?: s
 }
 
 export async function querySegments(baseUrl: string, scope: SegmentScope) {
-  return queryResultSchema.parse(await postJson(baseUrl, '/api/segments/query', { scope }));
+  return queryResultSchema.parse(await postJson(baseUrl, projectRoutes.querySegments.shared, { scope }));
 }
 export async function prepareEdit(baseUrl: string, scope: SegmentScope, signal: AbortSignal) {
-  return queryResultSchema.parse(await postJson(baseUrl, '/api/codex/prepare-edit', { scope }, undefined, signal));
+  return queryResultSchema.parse(await postJson(baseUrl, projectRoutes.prepareEdit.codex, { scope }, undefined, signal));
 }
 export async function processSegments(baseUrl: string, input: ScopedOperation, signal?: AbortSignal): Promise<BatchResult> {
-  const body = await postJson(baseUrl, '/api/codex/process', input, undefined, signal);
+  const body = await postJson(baseUrl, projectRoutes.processSegments.codex, input, undefined, signal);
   return { ...body, status: statusSchema.parse(body.status) };
 }
 export async function modifyUserBatch(baseUrl: string, input: Batch, token: string, signal?: AbortSignal): Promise<BatchResult> {
   // 媒体校验由服务端逐进程限时；不能沿用短文本编辑的 30 秒总超时。
-  const body = await postJson(baseUrl, '/api/segments/modify', input, token, signal ?? (checksMedia(input) ? null : undefined));
+  const body = await postJson(baseUrl, projectRoutes.modifyBatch.panel, input, requireEditToken(token), signal ?? (checksMedia(input) ? null : undefined));
   return { ...body, status: statusSchema.parse(body.status) };
 }
 
@@ -194,8 +199,8 @@ export async function connectTable(baseUrl: string, onHandoff?: (message: Exclud
 }
 
 /** 导入仅接收用户明确指定的文件；不自动扫描路径或重试。 */
-export async function importVideo(baseUrl: string, sourcePath: string, token?: string, signal?: AbortSignal) {
-  const response = await fetch(`${baseUrl}${token ? '/api/video/import' : '/api/codex/import-video'}`, {
+async function importVideo(baseUrl: string, path: string, sourcePath: string, token: string | undefined, signal?: AbortSignal) {
+  const response = await fetch(`${baseUrl}${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Edit-Token': token } : {}) },
     body: JSON.stringify({ sourcePath }), signal, redirect: 'error',
   });
@@ -212,22 +217,85 @@ export async function querySpeech(baseUrl: string): Promise<import('./contracts.
   }
   return response.json();
 }
-export async function submitSpeech(baseUrl: string, input: { requestId: string; segmentId: string }, codex?: AbortSignal): Promise<import('./contracts.js').SpeechTask> {
-  let response: Response; let body: any;
-  try {
-    response = await fetch(`${baseUrl}/api/${codex ? 'codex/' : ''}speech/submit`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-      signal: codex ?? AbortSignal.timeout(5000), redirect: 'error',
-    });
-    body = await response.json();
-  } catch {
-    throw new Error(`提交未确认，请使用同一请求标识 ${input.requestId} 查询或重发；不会自动生成新请求。`);
-  }
-  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : '配音请求被拒绝');
-  return body;
+
+export function panelClient(baseUrl: string) {
+  return {
+    ...projectActions(baseUrl, 'panel'),
+    async importVideo(input: string, token: string, signal?: AbortSignal) {
+      return importVideo(baseUrl, projectRoutes.importVideo.panel, input, requireEditToken(token), signal);
+    },
+    async importMaterial(input: string | ImportMaterial, token: string, signal?: AbortSignal) {
+      return importMaterial(baseUrl, projectRoutes.importMaterial.panel, input, requireEditToken(token), signal);
+    },
+    async renameMaterial(input: RenameMaterial, token: string, signal?: AbortSignal) {
+      return renameMaterial(baseUrl, projectRoutes.renameMaterial.panel, input, requireEditToken(token), signal);
+    },
+    async saveExportSettings(input: UpdateExportSettings, token: string, signal?: AbortSignal) {
+      return saveExportSettings(baseUrl, projectRoutes.saveExportSettings.panel, input, requireEditToken(token), signal ?? AbortSignal.timeout(45000));
+    },
+    async setBackgroundMusic(input: SetBackgroundMusic | { expected: string | null; file: File }, token: string, signal?: AbortSignal) {
+      return setBackgroundMusic(baseUrl, projectRoutes.setBackgroundMusic.panel, input, requireEditToken(token), signal);
+    },
+  };
 }
-export async function setVoice(baseUrl: string, input: import('./contracts.js').Voice, codex?: AbortSignal) {
-  return postJson(baseUrl, `/api/${codex ? 'codex/' : ''}speech/voice`, input, undefined, codex ?? AbortSignal.timeout(5000));
+
+export function codexClient(baseUrl: string) {
+  return {
+    ...projectActions(baseUrl, 'codex'),
+    importVideo(input: string, signal?: AbortSignal) {
+      return importVideo(baseUrl, projectRoutes.importVideo.codex, input, undefined, signal);
+    },
+    importMaterial(input: string | ImportMaterial, signal?: AbortSignal) {
+      return importMaterial(baseUrl, projectRoutes.importMaterial.codex, input, undefined, signal);
+    },
+    renameMaterial(input: RenameMaterial, signal?: AbortSignal) {
+      return renameMaterial(baseUrl, projectRoutes.renameMaterial.codex, input, undefined, signal);
+    },
+    saveExportSettings(input: UpdateExportSettings, signal?: AbortSignal) {
+      return saveExportSettings(baseUrl, projectRoutes.saveExportSettings.codex, input, undefined, signal ?? AbortSignal.timeout(45000 + HANDOFF_MS));
+    },
+    setBackgroundMusic(input: SetBackgroundMusic, signal?: AbortSignal) {
+      return setBackgroundMusic(baseUrl, projectRoutes.setBackgroundMusic.codex, input, undefined, signal);
+    },
+  };
+}
+
+function projectActions(baseUrl: string, source: 'panel' | 'codex') {
+  const speechTimeout = source === 'panel' ? 5000 : 30000;
+  return {
+    async submitSpeech(input: { requestId: string; segmentId: string }, signal?: AbortSignal): Promise<import('./contracts.js').SpeechTask> {
+      let response: Response; let body: any;
+      try {
+        response = await fetch(`${baseUrl}${projectRoutes.submitSpeech[source]}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+          signal: signal ?? AbortSignal.timeout(speechTimeout), redirect: 'error',
+        });
+        body = await response.json();
+      } catch {
+        throw new Error(`提交未确认，请使用同一请求标识 ${input.requestId} 查询或重发；不会自动生成新请求。`);
+      }
+      if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : '配音请求被拒绝');
+      return body;
+    },
+    async setVoice(input: import('./contracts.js').Voice, signal?: AbortSignal) {
+      return postJson(baseUrl, projectRoutes.setVoice[source], input, undefined, signal ?? AbortSignal.timeout(speechTimeout));
+    },
+    async submitSpeechBatch(input: import('./contracts.js').SpeechBatchRequest, signal?: AbortSignal): Promise<import('./contracts.js').SpeechBatchResult> {
+      return postJson(baseUrl, projectRoutes.submitSpeechBatch[source], input, undefined, signal);
+    },
+    async submitExport(signal?: AbortSignal): Promise<import('./contracts.js').ExportTask> {
+      return postJson(baseUrl, projectRoutes.submitExport[source], {}, undefined, signal);
+    },
+    async previewSegment(segmentId: string, signal?: AbortSignal): Promise<import('./contracts.js').ExportTask> {
+      return postJson(baseUrl, projectRoutes.previewSegment[source], { segmentId }, undefined, signal);
+    },
+    checkPage(input: import('./contracts.js').CheckPage, signal?: AbortSignal) {
+      return postJson(baseUrl, projectRoutes.checkPage[source], input, undefined, signal ?? null);
+    },
+    pageFrames(input: import('./contracts.js').PageFrames, signal?: AbortSignal) {
+      return postJson(baseUrl, projectRoutes.pageFrames[source], input, undefined, signal ?? null);
+    },
+  };
 }
 
 export async function queryExportSettings(baseUrl: string): Promise<import('./contracts.js').ExportStatus> {
@@ -235,34 +303,31 @@ export async function queryExportSettings(baseUrl: string): Promise<import('./co
   if (!response.ok) throw new Error('读取导出设置失败，请检查本地服务');
   return response.json();
 }
-export async function saveExportSettings(baseUrl: string, input: import('./contracts.js').UpdateExportSettings, token?: string, signal?: AbortSignal): Promise<{ settings: import('./contracts.js').ExportSettings; status: ServiceStatus }> {
-  const response = await fetch(`${baseUrl}/api/${token ? '' : 'codex/'}export-settings`, {
+async function saveExportSettings(baseUrl: string, path: string, input: UpdateExportSettings, token: string | undefined, signal: AbortSignal): Promise<{ settings: import('./contracts.js').ExportSettings; status: ServiceStatus }> {
+  const response = await fetch(`${baseUrl}${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Edit-Token': token } : {}) },
-    body: JSON.stringify(input), signal: signal ?? AbortSignal.timeout(45000), redirect: 'error',
+    body: JSON.stringify(input), signal, redirect: 'error',
   });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error ?? '导出设置保存失败，请重新查询确认结果');
   return { settings: body.settings, status: statusSchema.parse(body.status) };
 }
 
-export async function setBackgroundMusic(baseUrl: string, input: SetBackgroundMusic | { expected: string | null; file: File }, token?: string, signal?: AbortSignal): Promise<{ backgroundMusic: BackgroundMusic | null; status: ServiceStatus }> {
+async function setBackgroundMusic(baseUrl: string, path: string, input: SetBackgroundMusic | { expected: string | null; file: File }, token: string | undefined, signal?: AbortSignal): Promise<{ backgroundMusic: BackgroundMusic | null; status: ServiceStatus }> {
   let body;
   if ('file' in input) {
+    if (!token) throw new Error('请在面板中选择背景乐文件');
     const query = new URLSearchParams({ expected: input.expected ?? '', name: input.file.name });
-    const response = await fetch(`${baseUrl}/api/background-music?${query}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Edit-Token': token ?? '' },
+    const response = await fetch(`${baseUrl}${path}?${query}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Edit-Token': token },
       body: input.file, signal, redirect: 'error',
     });
     body = await response.json();
     if (!response.ok) throw new Error(body.error ?? '背景乐导入失败');
   } else {
-    body = await postJson(baseUrl, `/api/${token ? '' : 'codex/'}background-music`, input, token, signal ?? null);
+    body = await postJson(baseUrl, path, input, token, signal ?? null);
   }
   return { backgroundMusic: body.backgroundMusic, status: statusSchema.parse(body.status) };
-}
-
-export async function submitSpeechBatch(baseUrl: string, input: import('./contracts.js').SpeechBatchRequest, codex?: AbortSignal): Promise<import('./contracts.js').SpeechBatchResult> {
-  return postJson(baseUrl, `/api/${codex ? 'codex/' : ''}speech/batch`, input, undefined, codex);
 }
 
 export async function queryExports(baseUrl: string): Promise<import('./contracts.js').ExportTasksStatus> {
@@ -270,20 +335,17 @@ export async function queryExports(baseUrl: string): Promise<import('./contracts
   if (!response.ok) throw new Error('读取导出任务失败');
   return response.json();
 }
-export async function submitExport(baseUrl: string, codex?: AbortSignal): Promise<import('./contracts.js').ExportTask> {
-  return postJson(baseUrl, `/api/${codex ? 'codex/' : ''}exports/submit`, {}, undefined, codex);
-}
 export async function cancelExport(baseUrl: string, taskId: string): Promise<import('./contracts.js').ExportTask> {
-  return postJson(baseUrl, '/api/exports/cancel', { taskId });
+  return postJson(baseUrl, projectRoutes.cancelExport.shared, { taskId });
 }
 
-export async function importMaterial(baseUrl: string, input: string | import('./contracts.js').ImportMaterial, token?: string, signal?: AbortSignal) {
+async function importMaterial(baseUrl: string, path: string, input: string | ImportMaterial, token: string | undefined, signal?: AbortSignal) {
   const request = typeof input === 'string' ? { sourcePath: input } : input;
-  const body = await postJson(baseUrl, token ? '/api/material/import' : '/api/codex/import-material', request, token, signal ?? null);
+  const body = await postJson(baseUrl, path, request, token, signal ?? null);
   return { asset: body.asset as import('./contracts.js').VideoAsset, status: statusSchema.parse(body.status) };
 }
-export async function renameMaterial(baseUrl: string, input: import('./contracts.js').RenameMaterial, token?: string, signal?: AbortSignal) {
-  const body = await postJson(baseUrl, token ? '/api/material/rename' : '/api/codex/rename-material', input, token, signal);
+async function renameMaterial(baseUrl: string, path: string, input: RenameMaterial, token: string | undefined, signal?: AbortSignal) {
+  const body = await postJson(baseUrl, path, input, token, signal);
   return { asset: body.asset as import('./contracts.js').VideoAsset, status: statusSchema.parse(body.status) };
 }
 export async function queryVisualPreviews(baseUrl: string): Promise<import('./contracts.js').ExportTasksStatus> {
@@ -294,9 +356,6 @@ export async function queryVisualPreviews(baseUrl: string): Promise<import('./co
   }
   return response.json();
 }
-export async function previewSegment(baseUrl: string, segmentId: string, codex?: AbortSignal): Promise<import('./contracts.js').ExportTask> {
-  return postJson(baseUrl, `/api/${codex ? 'codex/' : ''}visual-previews/submit`, { segmentId }, undefined, codex);
-}
 
 export async function queryVisualContext(baseUrl: string, segmentId: string): Promise<{ projectStyle: import('./contracts.js').ProjectStyle | null; segment: import('./contracts.js').Segment; assets: import('./contracts.js').VideoAsset[]; duration: number; pause: number; speechDuration: number; timestamps: import('./contracts.js').SpeechTimestamp[] | null; compositionCurrent: boolean; page: { canvas: { width: number; height: number }; fps: number; assetUrls: Record<string, string>; limits: { files: number; bytes: number }; readyTimeoutSeconds: number } }> {
   const response = await fetch(`${baseUrl}/api/visual-context/${segmentId}`, { signal: AbortSignal.timeout(30000), redirect: 'error' });
@@ -304,29 +363,21 @@ export async function queryVisualContext(baseUrl: string, segmentId: string): Pr
 }
 
 export async function setProjectStyle(baseUrl: string, input: import('./contracts.js').SetProjectStyle, signal?: AbortSignal) {
-  const body = await postJson(baseUrl, '/api/codex/project-style', input, undefined, signal);
+  const body = await postJson(baseUrl, projectRoutes.setProjectStyle.codex, input, undefined, signal);
   const status = statusSchema.parse(body.status);
   return { projectStyle: status.snapshot.projectStyle, status };
 }
 
 export async function importStyle(baseUrl: string, sourceDirectory: string, signal?: AbortSignal) {
-  const body = await postJson(baseUrl, '/api/codex/import-style', { sourceDirectory }, undefined, signal);
+  const body = await postJson(baseUrl, projectRoutes.importStyle.codex, { sourceDirectory }, undefined, signal);
   return { style: body.style as { styleId: string; fileCount: number; bytes: number }, status: statusSchema.parse(body.status) };
 }
 
 export async function importPage(baseUrl: string, sourceDirectory: string, signal?: AbortSignal) {
-  const body = await postJson(baseUrl, '/api/codex/import-page', { sourceDirectory }, undefined, signal);
+  const body = await postJson(baseUrl, projectRoutes.importPage.codex, { sourceDirectory }, undefined, signal);
   return { page: body.page as import('./contracts.js').ImportedPage, status: statusSchema.parse(body.status) };
 }
 
-export function checkPage(baseUrl: string, input: import('./contracts.js').CheckPage, codex?: AbortSignal) {
-  return postJson(baseUrl, `/api/${codex ? 'codex/' : ''}page/check`, input, undefined, codex ?? null);
-}
-
-export function pageFrames(baseUrl: string, input: import('./contracts.js').PageFrames, codex?: AbortSignal) {
-  return postJson(baseUrl, `/api/${codex ? 'codex/' : ''}page/frames`, input, undefined, codex ?? null);
-}
-
 export function contactSheet(baseUrl: string, input: import('./contracts.js').ContactSheetRequest, signal?: AbortSignal): Promise<import('./contracts.js').ContactSheet> {
-  return postJson(baseUrl, '/api/exports/contact-sheet', input, undefined, signal ?? null);
+  return postJson(baseUrl, projectRoutes.contactSheet.shared, input, undefined, signal ?? null);
 }

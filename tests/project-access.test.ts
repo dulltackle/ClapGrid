@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { beginEdit, modifyBatch, queryExports, querySpeech, queryStatus, submitExport, submitSpeech } from '../src/shared/client.js';
+import { panelClient, beginEdit, modifyBatch, queryExports, querySpeech, queryStatus } from '../src/shared/client.js';
 
 for (const kind of ['单片段配音', '批量配音', '导出'] as const) test(`${kind}受理保存失败后释放占用，不留下任务或阻止后续编辑`, async ({ createDirectory, openBusiness, openConnection }) => {
   const directory = createDirectory(join(tmpdir(), 'clapgrid-admission-failure-'));
@@ -52,14 +52,14 @@ for (const kind of ['speech', 'export'] as const) test(`${kind}终态保存失�
     WHEN json_extract(NEW.value, '$.state') IN ('succeeded', 'failed', 'cancelled', 'interrupted')
     BEGIN SELECT RAISE(ABORT, '模拟终态保存失败'); END`);
   const request = { requestId: randomUUID(), segmentId: before.snapshot.segments[0]!.id };
-  const task = kind === 'speech' ? await submitSpeech(service.url, request) : await submitExport(service.url);
+  const task = kind === 'speech' ? await panelClient(service.url).submitSpeech(request) : await panelClient(service.url).submitExport();
   if (kind === 'speech') {
     await expect.poll(() => existsSync(join(before.snapshot.storage.mediaDirectory, `${task.id}.mp3`)), { timeout: 10000 }).toBeTruthy();
     assert.equal((await querySpeech(service.url)).tasks[0]!.state, 'running');
-    assert.equal((await submitSpeech(service.url, request)).id, task.id);
+    assert.equal((await panelClient(service.url).submitSpeech(request)).id, task.id);
   } else {
     await expect.poll(async () => (await queryExports(service.url)).tasks.some(item => item.message.includes('清理或保存失败')), { timeout: 10000 }).toBeTruthy();
-    assert.equal((await submitExport(service.url)).id, task.id);
+    assert.equal((await panelClient(service.url).submitExport()).id, task.id);
   }
   assert.equal((await querySpeech(service.url)).locked, kind === 'speech');
   assert.equal((await queryExports(service.url)).locked, kind === 'export');

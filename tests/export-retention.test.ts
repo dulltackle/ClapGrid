@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, vi } from 'vitest';
 import { createBusinessMcp } from '../src/mcp/server.js';
-import { cancelExport, previewSegment, queryStatus, queryVisualPreviews } from '../src/shared/client.js';
+import { panelClient, cancelExport, queryStatus, queryVisualPreviews } from '../src/shared/client.js';
 import { fullPage, pageProject } from './helpers/page-project.js';
 import { test } from './helpers/resource-test.js';
 
@@ -117,7 +117,7 @@ test('回收失败时保留已落盘的成功结果与警告，回收结束前�
   });
   try {
     const url = p.service.url;
-    const task = await previewSegment(url, p.segmentId);
+    const task = await panelClient(url).previewSegment(p.segmentId);
     try {
       await expect.poll(() => collecting, { timeout: 30000 }).toBe(true);
       const locked = await queryVisualPreviews(url);

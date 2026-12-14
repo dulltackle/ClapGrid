@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test';
 import { test as base, expect } from './helpers/media-project.js';
 import { startService } from '../src/service/server.js';
 import { bindWorkspace } from '../src/workspace-service.js';
-import { beginEdit, connectTable, importVideo, modifyBatch, queryExports, querySpeech, queryStatus, queryVisualContext, submitSpeech } from '../src/shared/client.js';
+import { codexClient, panelClient, beginEdit, connectTable, modifyBatch, queryExports, querySpeech, queryStatus, queryVisualContext, queryVisualPreviews } from '../src/shared/client.js';
 import { createBusinessMcp } from '../src/mcp/server.js';
 import { defaultVoice, type Segment, type SegmentQueryResult, type SpeechBatchResult } from '../src/shared/contracts.js';
 import { holdRequest, holdResponse } from './helpers/response-gate.js';
@@ -208,7 +208,7 @@ test('选词期间等待并保留补写，选中范围固定，已有配音跳�
   const { url } = boundProject;
   await modifyBatch(url, { changes: ['第一句', '已有配音', '未勾选'].map(text => ({ kind: 'add', text })) });
   const [a, b, c] = (await queryStatus(url)).snapshot.segments;
-  await submitSpeech(url, { requestId: randomUUID(), segmentId: b!.id });
+  await panelClient(url).submitSpeech({ requestId: randomUUID(), segmentId: b!.id });
   await expect.poll(async () => (await querySpeech(url)).locked).toBe(false);
   await page.goto(url);
   for (const segment of [a!, b!]) await page.locator(`[row-id="${segment.id}"] input[type="checkbox"]`).click();
@@ -496,15 +496,84 @@ test('失败保留草稿可恢复，等待超时或取消后不会启动配音',
   expect(speechControl.requests).toEqual([]);
 });
 
+test('可取消的面板请求保留草稿，无信号的 Codex 声音设置和配音可等待超过 5 秒', async ({ page, boundProject, speechControl, callTool }) => {
+  const { url } = boundProject;
+  await modifyBatch(url, { changes: [{ kind: 'add', text: '原文' }] });
+  const segmentId = (await queryStatus(url)).snapshot.segments[0]!.id;
+  await page.goto(url);
+  const client = codexClient(url);
+  const input = { requestId: randomUUID(), segmentId };
+  const voice = { ...defaultVoice, speechRate: 8 };
+  for (const [text, submit] of [
+    ['换声音前', () => client.setVoice(voice)],
+    ['配音前', () => client.submitSpeech(input)],
+  ] as const) {
+    const editor = await editText(page, segmentId);
+    await editor.fill(text);
+    await expect.poll(async () => (await queryStatus(url)).modification?.owner).toBe('user');
+    const probe = waitForProbe(page);
+    const result = expect(submit()).resolves.toBeDefined();
+    await probe;
+    await page.waitForTimeout(5100);
+    await editor.press('End');
+    await editor.pressSequentially('补字');
+    await page.getByRole('button', { name: '任务详情', exact: true }).focus();
+    await result;
+    await expect(editor).toHaveCount(0);
+    expect((await queryStatus(url)).snapshot.segments[0]?.text).toBe(text + '补字');
+  }
+  await expect.poll(async () => (await querySpeech(url)).locked).toBe(false);
+  expect(speechControl.requests).toMatchObject([{ text: '配音前补字' }]);
+  expect((await querySpeech(url)).tasks[0]?.input.voice).toEqual(voice);
+  const editor = await editText(page, segmentId);
+  await editor.fill('继续编辑');
+  await page.getByRole('button', { name: '任务详情', exact: true }).focus();
+  await expect.poll(async () => (await queryStatus(url)).modification?.owner).toBe('user');
+  await expect(panelClient(url).setVoice(defaultVoice, new AbortController().signal)).rejects.toThrow();
+  expect((await callTool('clapgrid_submit_speech', input)).structuredContent).toMatchObject({ requestId: input.requestId });
+  await expect(editor).toHaveValue('继续编辑');
+  expect((await queryStatus(url)).modification?.owner).toBe('user');
+  expect(speechControl.requests).toHaveLength(1);
+});
+
+test('页面抽帧和片段合成预览先交接，再分别检查编排和受理任务', async ({ page, boundProject, callTool }) => {
+  const { url } = boundProject;
+  await modifyBatch(url, { changes: [{ kind: 'add', text: '原文' }] });
+  const segmentId = (await queryStatus(url)).snapshot.segments[0]!.id;
+  await page.goto(url);
+  for (const [tool, text, args] of [
+    ['clapgrid_page_frames', '抽帧前修改', { segmentId, sampling: { times: [0] } }],
+    ['clapgrid_preview_segment', '预览前修改', { segmentId }],
+  ] as const) {
+    const editor = await editText(page, segmentId);
+    await editor.fill(text);
+    await page.getByRole('button', { name: '任务详情', exact: true }).focus();
+    const result = await callTool(tool, args);
+    await expect(editor).toHaveCount(0);
+    const status = await queryStatus(url);
+    expect(status.snapshot.segments[0]?.text).toBe(text);
+    expect(status.modification).toBeNull();
+    if (tool === 'clapgrid_page_frames') {
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain('画面编排缺失或待更新');
+    } else {
+      expect(result.structuredContent).toMatchObject({ preview: { segmentId } });
+      await expect.poll(async () => (await queryVisualPreviews(url)).tasks[0]).toMatchObject({
+        id: (result.structuredContent as { id: string }).id, state: 'failed', issues: expect.arrayContaining([expect.objectContaining({ field: 'video' })]),
+      });
+    }
+  }
+});
+
 test('导出在交接后核对配音待更新，配音有效后从编辑器正常受理并生成成片', async ({ page, boundProject, mediaFiles, speechControl, callTool }) => {
   test.slow();
   const { url } = boundProject;
   await modifyBatch(url, { changes: [{ kind: 'add', text: '之前的口播' }] });
   const initial = (await queryStatus(url)).snapshot.segments[0]!;
-  const { asset } = await importVideo(url, mediaFiles.video);
+  const { asset } = await codexClient(url).importVideo(mediaFiles.video);
   await modifyBatch(url, { changes: [{ kind: 'video', expected: initial, assetId: asset.id, start: 1 }] });
   await selectTestStyle(url);
-  await submitSpeech(url, { requestId: randomUUID(), segmentId: initial.id });
+  await panelClient(url).submitSpeech({ requestId: randomUUID(), segmentId: initial.id });
   await expect.poll(async () => (await querySpeech(url)).locked).toBe(false);
   await page.goto(url);
   const editor = await editText(page, initial.id);
@@ -538,6 +607,31 @@ test('导出在交接后核对配音待更新，配音有效后从编辑器正�
   await expect(editor).toHaveCount(0);
   await expect.poll(async () => (await queryExports(url)).tasks.find(task => task.id === (second.structuredContent as { id: string }).id)?.state, { timeout: 30_000 }).toBe('succeeded');
   expect(speechControl.requests.map(request => request.text)).toEqual(['之前的口播', '补配前改完最后一个字']);
+
+  const taskId = (second.structuredContent as { id: string }).id;
+  const draft = await editText(page, initial.id);
+  await draft.fill('对照成片继续编辑');
+  await draft.press('ArrowLeft');
+  const position = () => draft.evaluate(element => (element as HTMLTextAreaElement).selectionStart);
+  const caret = await position();
+  await expect.poll(async () => (await queryStatus(url)).modification?.owner).toBe('user');
+  const probes: string[] = [];
+  page.on('request', request => { if (request.url().endsWith('/api/table-handoff')) probes.push(request.url()); });
+  expect((await callTool('clapgrid_status')).isError).not.toBe(true);
+  const audio = (await querySpeech(url)).audio.find(item => item.valid)!;
+  const playback = await fetch(new URL(audio.url, url), { headers: { Range: 'bytes=0-15' } });
+  expect(playback.status).toBe(206);
+  expect((await playback.arrayBuffer()).byteLength).toBe(16);
+  const sheet = await callTool('clapgrid_contact_sheet', { taskId, sampling: { times: [0] } });
+  expect(sheet.structuredContent).toMatchObject({ frames: [{ segmentId: initial.id }] });
+  expect((await callTool('clapgrid_cancel_export', { taskId })).structuredContent).toMatchObject({ id: taskId, state: 'succeeded' });
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue('对照成片继续编辑');
+  expect(await position()).toBe(caret);
+  expect(probes).toEqual([]);
+  const current = await queryStatus(url);
+  expect(current.modification?.owner).toBe('user');
+  expect(current.snapshot.segments[0]?.text).toBe('补配前改完最后一个字');
 });
 
 test('工作空间绑定面板完成文案保存、刷新和本地视频播放', async ({ page, boundProject, mediaFiles }) => {

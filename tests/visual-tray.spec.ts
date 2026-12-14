@@ -1,5 +1,5 @@
 import { test, expect } from './helpers/media-project.js';
-import { importMaterial, previewSegment, querySpeech, queryVisualContext, queryVisualPreviews, saveExportSettings, submitSpeech } from '../src/shared/client.js';
+import { codexClient, panelClient, querySpeech, queryVisualContext, queryVisualPreviews } from '../src/shared/client.js';
 import type { ExportTask } from '../src/shared/contracts.js';
 import { execCommand } from './helpers/command.js';
 import { join } from 'node:path';
@@ -11,7 +11,7 @@ test('画面素材入口横排最多三张缩略图并显示总数', async ({ pa
   for (const color of ['red', 'blue', 'green', 'purple']) {
     const image = join(project.directory, `${color}.png`);
     await execCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=${color}:s=64x64`, '-frames:v', '1', image]);
-    assetIds.push((await importMaterial(project.url, image)).asset.id);
+    assetIds.push((await codexClient(project.url).importMaterial(image)).asset.id);
   }
   await project.modify({ changes: [{ kind: 'materials', expected: (await project.status()).snapshot.segments[0]!, assetIds }] });
   await page.goto(project.url);
@@ -45,7 +45,7 @@ for (const viewport of [{ width: 780, height: 579 }, { width: 420, height: 360 }
   await project.seed(['第一句', '第二句']);
   const image = join(project.directory, '透明角色.png');
   await execCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red@0.5:s=64x64,format=rgba', '-frames:v', '1', image]);
-  await importMaterial(project.url, mediaFiles.video);
+  await codexClient(project.url).importMaterial(mediaFiles.video);
   await page.goto(project.url);
   const tray = page.getByRole('button', { name: '片段 1 画面素材（0）', exact: true });
   const firstRow = page.locator('.ag-row[row-id]').first();
@@ -91,19 +91,19 @@ for (const viewport of [{ width: 780, height: 579 }, { width: 420, height: 360 }
 
 test('窄侧栏从行末播放片段合成预览，断线或待更新时保留可辨认的状态', async ({ page, project, mediaFiles }) => {
   const [id] = await project.seed(['本句合成效果', '等待编排']);
-  const { asset } = await importMaterial(project.url, mediaFiles.video);
-  await submitSpeech(project.url, { requestId: crypto.randomUUID(), segmentId: id! });
+  const { asset } = await codexClient(project.url).importMaterial(mediaFiles.video);
+  await panelClient(project.url).submitSpeech({ requestId: crypto.randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   await project.modify({ changes: [{ kind: 'materials', expected: (await project.status()).snapshot.segments[0]!, assetIds: [asset.id] }] });
   const context = await queryVisualContext(project.url, id!);
   await project.modify({ changes: [{ kind: 'composition', expected: context.segment, plan: { duration: context.duration, layers: [{ assetId: asset.id, role: 'background', from: 0, to: context.duration, start: 0, x: 0, y: 0, width: 1, height: 1, z: 0 }] } }] });
-  await saveExportSettings(project.url, { expected: (await project.status()).snapshot.exportSettings, settings: { codec: 'libx264', fps: 25 } });
+  await codexClient(project.url).saveExportSettings({ expected: (await project.status()).snapshot.exportSettings, settings: { codec: 'libx264', fps: 25 } });
   await page.setViewportSize({ width: 420, height: 540 });
   await page.goto(project.url);
   const preview = page.getByRole('button', { name: /^片段 1 的片段合成预览/ });
   await expect(preview).toHaveAccessibleName(/未生成，尚未生成合成预览/);
   await expect(preview).toBeDisabled();
-  await previewSegment(project.url, id!);
+  await panelClient(project.url).previewSegment(id!);
   await expect.poll(async () => (await queryVisualPreviews(project.url)).tasks[0]?.state, { timeout: 30000 }).toBe('succeeded');
   await expect(preview).toHaveAccessibleName(/已就绪，未设置项目风格，预览不含字幕/);
   await expect(preview).toHaveAttribute('title', /已就绪，未设置项目风格，预览不含字幕/);
@@ -193,17 +193,17 @@ test('派生素材显示来源标记，并可逐级查看未关联本句的输�
   const [segmentId] = await project.seed(['本句使用派生素材']);
   const sourcePath = join(project.directory, '原素材.png');
   await execCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=32x32', '-frames:v', '1', sourcePath]);
-  const { asset: original } = await importMaterial(project.url, sourcePath);
+  const { asset: original } = await codexClient(project.url).importMaterial(sourcePath);
   const declaration = { executor: 'codex-imagegen', model: 'gpt-image-2' };
-  const { asset: cutout } = await importMaterial(project.url, { sourcePath, derivation: {
+  const { asset: cutout } = await codexClient(project.url).importMaterial({ sourcePath, derivation: {
     ...declaration, method: 'matte', prompt: '提取主体', inputs: [original.id],
   } });
-  const { asset: illustration } = await importMaterial(project.url, { sourcePath, derivation: {
+  const { asset: illustration } = await codexClient(project.url).importMaterial({ sourcePath, derivation: {
     ...declaration, method: 'edit', prompt: '画成水彩插图', inputs: [cutout.id],
   } });
   await project.modify({ changes: [{ kind: 'materials', expected: (await project.status()).snapshot.segments[0]!, assetIds: [illustration.id] }] });
 
-  await submitSpeech(project.url, { requestId: crypto.randomUUID(), segmentId: segmentId! });
+  await panelClient(project.url).submitSpeech({ requestId: crypto.randomUUID(), segmentId: segmentId! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   expect((await queryVisualContext(project.url, segmentId!)).assets).toEqual([illustration]);
 

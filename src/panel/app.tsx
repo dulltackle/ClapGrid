@@ -27,7 +27,7 @@ import {
   themeQuartz, type ColDef, type GridApi,
 } from 'ag-grid-community';
 import { AgGridProvider, AgGridReact } from 'ag-grid-react';
-import { queryStatus, querySpeech, submitSpeech, setVoice, importMaterial, renameMaterial, queryVisualPreviews, beginEdit, connectTable, modifyUserBatch, type TableSession } from '../shared/client.js';
+import { panelClient, queryStatus, querySpeech, queryVisualPreviews, beginEdit, connectTable, modifyUserBatch, type TableSession } from '../shared/client.js';
 import { MaterialDerivationDetails } from './material-derivation.js';
 import { pauseSecondsSchema, segmentMaterials } from '../shared/contracts.js';
 import type { Segment, ServiceStatus, SpeechStatus, SpeechTask, Voice, Batch, ExportTask, VideoAsset } from '../shared/contracts.js';
@@ -361,7 +361,7 @@ export function App() {
       const storageKey = `clapgrid-speech:${status.snapshot.project.id}:${segmentId}`;
       const requestId = retry?.id ?? localStorage.getItem(storageKey) ?? crypto.randomUUID();
       localStorage.setItem(storageKey, requestId);
-      await submitSpeech(panelServiceUrl(), { requestId, segmentId });
+      await panelClient(panelServiceUrl()).submitSpeech({ requestId, segmentId });
       if (localStorage.getItem(storageKey) === requestId) localStorage.removeItem(storageKey);
       const next = await querySpeech(panelServiceUrl());
       action.apply(() => { reportOperation('speech'); setSpeech(next); });
@@ -369,7 +369,7 @@ export function App() {
   };
   const changeVoice = (voice: Voice) => navigationView.current!.perform(() => editing.run(async action => {
     reportOperation('voice');
-    await setVoice(panelServiceUrl(), voice);
+    await panelClient(panelServiceUrl()).setVoice(voice);
     const next = await querySpeech(panelServiceUrl());
     action.apply(() => { setSpeech(next); });
   }, cause => reportOperation('voice', cause.message)));
@@ -440,7 +440,7 @@ export function App() {
       let expected = videoEditor.segment;
       let assetId = videoEditor.assetId;
       if (videoEditor.sourcePath.trim()) {
-        const imported = await importMaterial(panelServiceUrl(), videoEditor.sourcePath.trim(), token, action.signal);
+        const imported = await panelClient(panelServiceUrl()).importMaterial(videoEditor.sourcePath.trim(), token, action.signal);
         action.apply(() => setStatus(imported.status));
         expected = imported.status.snapshot.segments.find(segment => segment.id === expected.id)!;
         assetId = imported.asset.id;
@@ -471,7 +471,7 @@ export function App() {
     const draft = assetRename;
     setRenameError('');
     void editing.save('segments', { acquire: true }, async (token, action) => {
-      const result = await renameMaterial(panelServiceUrl(), { assetId: draft.asset.id, expectedName: draft.asset.name, name: draft.name }, token, action.signal);
+      const result = await panelClient(panelServiceUrl()).renameMaterial({ assetId: draft.asset.id, expectedName: draft.asset.name, name: draft.name }, token, action.signal);
       action.apply(() => { setStatus(result.status); focusReturns.close(returnFocus.current.video, () => setAssetRename(null)); });
     }, cause => setRenameError(cause.message));
   };

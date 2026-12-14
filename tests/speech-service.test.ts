@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createBusinessMcp } from '../src/mcp/server.js';
-import { connectTable, beginEdit, submitSpeech } from '../src/shared/client.js';
+import { panelClient, connectTable, beginEdit } from '../src/shared/client.js';
 import type { SpeechStatus, SpeechTask } from '../src/shared/contracts.js';
 
 test('HTTP 单行提交与 MCP 共用任务，面板断开不解锁且支持查询与范围试听', async ({ createDirectory, openConnection, startService }) => {
@@ -25,7 +25,7 @@ test('HTTP 单行提交与 MCP 共用任务，面板断开不解锁且支持查�
   await client.callTool({ name: 'clapgrid_modify', arguments: { changes: [{ kind: 'add', text: '真实业务流程' }] } });
   const status = await (await fetch(`${service.url}/api/status`)).json();
   const input = { requestId: randomUUID(), segmentId: status.snapshot.segments[0].id };
-  await assert.rejects(submitSpeech(service.url, input), /^Error: 请在本机运行配置 \/tmp\/local\/\.env 中配置 TOKENDANCE_KEY$/);
+  await assert.rejects(panelClient(service.url).submitSpeech(input), /^Error: 请在本机运行配置 \/tmp\/local\/\.env 中配置 TOKENDANCE_KEY$/);
   assert.equal(calls, 0); key = 'secret';
   const table = await connectTable(service.url);
   const response = await fetch(`${service.url}/api/speech/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
