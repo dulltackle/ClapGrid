@@ -2,7 +2,7 @@
 
 日期：2026-12-14
 
-状态：已采纳，待实施。关联 [#385](https://github.com/dulltackle/ClapGrid/issues/385)。
+状态：已采纳，已实施。关联 [#385](https://github.com/dulltackle/ClapGrid/issues/385)。
 
 ## 背景
 

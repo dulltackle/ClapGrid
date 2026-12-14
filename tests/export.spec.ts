@@ -143,7 +143,15 @@ test('已打开的片段合成预览被替换后，面板显示文件已清理',
   await page.getByRole('button', { name: '更多', exact: true }).click();
   await page.getByRole('button', { name: '任务记录', exact: true }).click();
   const history = page.getByRole('region', { name: '已完成片段合成' });
-  await expect(history.getByText('文件已清理', { exact: true })).toBeVisible();
+  const cleaned = history.getByRole('article').filter({ hasText: '文件已清理' });
+  await expect(cleaned.getByRole('heading')).toContainText('待更新');
+  const saved = (await project.status()).snapshot.segments[0]!;
+  await project.modify({ changes: [{ kind: 'edit', expected: saved, text: '临时修改' }] });
+  await expect(history.getByRole('heading', { name: /待更新/ })).toHaveCount(2);
+  await project.modify({ changes: [{ kind: 'edit', expected: (await project.status()).snapshot.segments[0]!, text: saved.text }] });
+  await expect(history.getByRole('heading', { name: /已就绪/ })).toHaveCount(1);
+  await expect(cleaned.getByText('文件已清理', { exact: true })).toBeVisible();
+  await expect(cleaned.getByRole('heading')).toContainText('待更新');
 });
 
 test('取消错误跨详情和连接恢复保留，重试期间禁用并在成功后清除', async ({ page, project }) => {

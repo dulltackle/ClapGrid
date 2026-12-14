@@ -688,3 +688,28 @@ test('工作空间绑定面板完成文案保存、刷新和本地视频播放',
     await page.getByRole('button', { name: '关闭预览', exact: true }).click();
   });
 });
+
+test('配音和预览查询都未返回时仍能原位保存、切行并交接下一句', async ({ page, boundProject, callTool }) => {
+  const { url } = boundProject;
+  await modifyBatch(url, { changes: ['第一句', '第二句'].map(text => ({ kind: 'add', text })) });
+  const [first] = (await queryStatus(url)).snapshot.segments;
+  await page.goto(url);
+  const editor = await editText(page, first!.id);
+  const speech = await holdResponse(page, '/api/speech');
+  const preview = await holdResponse(page, '/api/visual-previews');
+  await Promise.all([speech.received, preview.received]);
+  try {
+    await editor.fill('原位保存');
+    await editor.press('Alt+Enter');
+    await expect.poll(async () => (await queryStatus(url)).snapshot.segments[0]?.text).toBe('原位保存');
+    await editor.fill('切行保存');
+    await editor.press('Control+Enter');
+    await expect(editor).toHaveValue('第二句');
+    await editor.fill('交接保存');
+    await page.getByRole('button', { name: '任务详情', exact: true }).focus();
+    expect((await callTool('clapgrid_set_voice', { ...defaultVoice, speechRate: 10 })).isError).not.toBe(true);
+    await expect(editor).toHaveCount(0);
+    expect((await queryStatus(url)).snapshot.segments.map(segment => segment.text)).toEqual(['切行保存', '交接保存']);
+    expect([speech.calls, preview.calls]).toEqual([1, 1]);
+  } finally { speech.release(); preview.release(); }
+});

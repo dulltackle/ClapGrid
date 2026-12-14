@@ -1,3 +1,4 @@
+import { speechInputMatcher } from '../shared/review-input.js';
 import type { ProjectAccess } from './project-access.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -32,11 +33,7 @@ export function speechTasks(db: DatabaseSync, mediaDirectory: string, runtime: S
   const controller = new AbortController();
   const voice = () => voiceSchema.parse(JSON.parse(String(db.prepare('SELECT value FROM voice_settings WHERE singleton = 1').get()!.value)));
   const audioPath = (id: string) => join(mediaDirectory, `${id}.mp3`);
-  const inputMatcher = (segments = snapshot().segments, settings = voice()) => {
-    const texts = new Map(segments.map(segment => [segment.id, segment.text]));
-    return (task: SpeechTask) => texts.get(task.segmentId) === task.input.text
-      && settings.speaker === task.input.voice.speaker && settings.speechRate === task.input.voice.speechRate;
-  };
+  const inputMatcher = (segments = snapshot().segments, settings = voice()) => speechInputMatcher(segments, settings);
   const recordings = (all = tasks()) => all.filter(task => task.state === 'succeeded' && !task.audioRemoved)
     .sort((a, b) => (a.succeededAt ?? a.createdAt).localeCompare(b.succeededAt ?? b.createdAt));
   const readRecording = (task: StoredSpeechTask) => {

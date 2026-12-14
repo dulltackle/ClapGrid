@@ -1,3 +1,4 @@
+import { previewInput as reviewInput } from '../shared/review-input.js';
 import { exportFileCleanedMessage, segmentMaterials, segmentVideos } from '../shared/contracts.js';
 import type { ProjectAccess } from './project-access.js';
 import { randomUUID } from 'node:crypto';
@@ -55,13 +56,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       active = undefined; release();
     })().catch(error => { if (active) { active.message = `清理失败，项目仍锁定：${(error as Error).message}`; } });
   }
-  function previewInput(segmentId: string) {
-    const snapshot = inputs.snapshot(); const segment = snapshot.segments.find(segment => segment.id === segmentId);
-    const speech = inputs.speech();
-    // 格式 2 未记录停顿。保留零停顿预览的原输入标识。
-    const { pause, ...visualInput } = segment ?? {};
-    return JSON.stringify([pause ? segment : segment && visualInput, snapshot.projectStyle?.styleId ?? null, snapshot.exportSettings, speech.voice, speech.audio.filter(audio => audio.segmentId === segmentId && audio.valid).at(-1)?.taskId]);
-  }
+  const previewInput = (segmentId: string) => reviewInput(inputs.snapshot(), segmentId, inputs.speech());
   const previewCurrent = (task: ExportTask) => task.state === 'succeeded' && task.preview!.input === previewInput(task.preview!.segmentId);
   const getLatestPreviews = () => latestSuccessfulPreviews(tasks());
   function previewCleaned(task: ExportTask, latest = getLatestPreviews) {
