@@ -12,6 +12,7 @@ import { blackIntervalWarnings, exportLoudnessWarning, isSilentExportAudio } fro
 import { createContactSheet } from './contact-sheet.js';
 import { assembleExport, prepareExportAudio, renderExportSegment, renderExportPreview, type RenderSegment } from './export-render.js';
 import { backgroundMusicPath, decodeBackgroundMusic } from './background-music.js';
+import { durationsMatch, segmentTiming } from './speech.js';
 
 type ExportInputs = {
   snapshot: () => Snapshot;
@@ -192,14 +193,16 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
               try {
                 const { path: source, timestamps } = inputs.audio(current.taskId);
                 const copied = await outputFiles.copy('speech', index, source);
-                const { audio, duration: speechDuration } = await prepareExportAudio(copied, workspace, index, signal);
-                const duration = Number((speechDuration + segment.pause).toFixed(6));
-                if (!previewSegmentId && await isSilentExportAudio(audio, signal)) {
+                const { duration, speechDuration } = await segmentTiming(copied, segment.pause, signal);
+                const { audio, duration: wavDuration } = await prepareExportAudio(copied, workspace, index, signal);
+                if (!durationsMatch(wavDuration, speechDuration)) {
+                  task.issues.push({ ...location, field: 'speech', message: `配音转码异常：转码后时长 ${wavDuration} 秒与原配音时长 ${speechDuration} 秒相差超过 1 毫秒` });
+                } else if (!previewSegmentId && await isSilentExportAudio(audio, signal)) {
                   task.issues.push({ ...location, field: 'speech', message: '配音为静音，请重新生成' });
                 }
                 if (visualInputs.length === references.length && (visualInputs.length || plan?.layers.some(layer => layer.kind === 'page'))) {
-                  if (plan && Math.abs(plan.duration - duration) > 0.001) task.issues.push({ ...location, field: 'video', message: `编排时长 ${plan.duration} 秒与片段时长 ${duration} 秒不一致，请更新编排` });
-                  render.push({ segment, videos: visualInputs, plan, projectDirectory: snapshot.project.directory, styleId: snapshot.projectStyle?.styleId, assetMimes: Object.fromEntries(snapshot.assets.map(asset => [asset.id, asset.mime ?? (asset.kind === 'image' ? 'image/png' : 'video/mp4')])), audio, duration, speechDuration, timestamps });
+                  if (plan && !durationsMatch(plan.duration, duration)) task.issues.push({ ...location, field: 'video', message: `编排时长 ${plan.duration} 秒与片段时长 ${duration} 秒不一致，请更新编排` });
+                  render.push({ segment, videos: visualInputs, plan, projectDirectory: snapshot.project.directory, styleId: snapshot.projectStyle?.styleId, assetMimes: Object.fromEntries(snapshot.assets.map(asset => [asset.id, asset.mime ?? (asset.kind === 'image' ? 'image/png' : 'video/mp4')])), audio, duration: Number(duration.toFixed(6)), speechDuration, timestamps });
                   if (visualInputs.some(video => video.duration - video.start < (plan ? Math.max(0, ...plan.layers.filter(layer => layer.kind !== 'page' && layer.assetId === video.assetId).map(layer => layer.to - layer.from + (layer.kind === 'page' ? 0 : layer.start))) : duration))) task.warnings.push({ ...location, field: 'video', message: '视频剩余时长不足，末帧将冻结补足片段时长' });
                 }
               } catch (error) { task.issues.push({ ...location, field: 'speech', message: `配音不可读或不可解码：${(error as Error).message}` }); }

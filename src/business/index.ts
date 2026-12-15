@@ -9,7 +9,7 @@ import { exportTasks } from './export-tasks.js';
 import { verifyExportMedia } from './export-media.js';
 import { defaultExportSettings, exportSettingsSchema, projectStyleSchema, setProjectStyleSchema, type SetProjectStyle, exportOutput, updateExportSettingsSchema, type UpdateExportSettings, type ExportStatus } from '../shared/contracts.js';
 import { speechTasks } from './speech-tasks.js';
-import { decodedSpeechDuration, type SpeechRuntime } from './speech.js';
+import { durationsMatch, segmentTiming, type SpeechRuntime } from './speech.js';
 import { setImmediate } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -359,13 +359,12 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       const snapshot = getSnapshot(); const segment = snapshot.segments.find(segment => segment.id === segmentId);
       if (!segment) throw new Error('口播片段不存在');
       const audio = speech.getCurrentSpeech(segmentId);
-      const speechDuration = await decodedSpeechDuration(audio.path, signal);
       const { pause, composition, visualVersion } = segment;
-      const duration = pause + speechDuration;
+      const { duration, speechDuration } = await segmentTiming(audio.path, pause, signal);
       const latest = getSnapshot().segments.find(item => item.id === segmentId);
       if ((getProjectStyle()?.styleId ?? null) !== (snapshot.projectStyle?.styleId ?? null) || JSON.stringify(latest) !== JSON.stringify(segment) || speech.getCurrentSpeechAudio(segmentId) !== audio.path) throw new Error('制作输入已变化，请重新查询');
       return { projectStyle: snapshot.projectStyle, page: { canvas: { width: 1920, height: 1080 }, fps: snapshot.exportSettings.fps, assetUrls: Object.fromEntries(segmentMaterials(segment).map(id => [id, `/assets/${id}`])), limits: { files: 256, bytes: 33554432 }, readyTimeoutSeconds: 120, style: { moduleUrl: '/style/lib/', importTool: 'clapgrid_import_style', setTool: 'clapgrid_set_project_style', limits: { files: 256, bytes: 33554432 } } }, segment, assets: snapshot.assets.filter(asset => segmentMaterials(segment).includes(asset.id)), duration, pause, speechDuration, timestamps: segmentTimestamps(audio.timestamps, pause) ?? null,
-        compositionCurrent: !!composition && composition.inputVersion === visualVersion && Math.abs(composition.duration - duration) <= 0.001 };
+        compositionCurrent: !!composition && composition.inputVersion === visualVersion && durationsMatch(composition.duration, duration) };
     },
     async inspectPage(input: CheckPage | PageFrames, signal: AbortSignal) {
       verify();
@@ -472,8 +471,8 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
               for (const layer of intervals) { if (Math.abs(layer.from - end) > 0.00001) throw new Error('背景必须连续覆盖整句，不能重叠或缺失'); end = layer.to; }
               if (Math.abs(end - plan.duration) > 0.00001 || materials.some(assetId => !plan.layers.some(layer => layerAssets(layer).includes(assetId)))) throw new Error('编排必须覆盖整句并使用本句全部素材');
               compositionSpeech = speech.getCurrentSpeechAudio(current.id);
-              const duration = current.pause + await decodedSpeechDuration(compositionSpeech, access.editSignal(token));
-              if (Math.abs(plan.duration - duration) > 0.001) throw new Error(`编排时长 ${plan.duration} 秒与片段时长 ${duration} 秒不一致，请更新编排`);
+              const { duration } = await segmentTiming(compositionSpeech, current.pause, access.editSignal(token));
+              if (!durationsMatch(plan.duration, duration)) throw new Error(`编排时长 ${plan.duration} 秒与片段时长 ${duration} 秒不一致，请更新编排`);
               await access.verifyEdit(token);
             }
           }
