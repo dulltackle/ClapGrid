@@ -143,6 +143,8 @@ export const snapshotSchema = z.object({
 export const statusSchema = z.object({
   buildIdentity: buildIdentitySchema.optional(),
   activePanelIdentity: buildIdentitySchema.optional(),
+  panelRecovery: z.boolean().optional(),
+  panelSequence: z.number().int().nonnegative().optional(),
   idleStopSupported: z.boolean().optional(),
   application: z.literal('clapgrid'),
   apiVersion: z.literal(1),
