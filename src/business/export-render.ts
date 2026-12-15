@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { renderCachedPage } from './page-render-cache.js';
 import { pageStore } from './pages.js';
-import { styleStore } from './styles.mjs';
+import { subtitleStore } from './subtitles.js';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { ExportSegmentBoundary, ExportSettings, ExportTask, Segment, SpeechTimestamp, VisualPlan } from '../shared/contracts.js';
@@ -13,7 +13,7 @@ import { mediaProcess } from './media-process.js';
 import { mixExportAudio } from './export-mix.js';
 import { decodedSpeechDuration } from './speech.js';
 
-export type RenderSegment = { segment: Segment; projectDirectory: string; styleId?: string; assetMimes?: Record<string, string>; videos: { path: string; start: number; assetId?: string; kind?: 'image' | 'video' }[]; plan?: VisualPlan; audio: string; duration: number; speechDuration: number; timestamps?: SpeechTimestamp[] };
+export type RenderSegment = { segment: Segment; projectDirectory: string; assetMimes?: Record<string, string>; videos: { path: string; start: number; assetId?: string; kind?: 'image' | 'video' }[]; plan?: VisualPlan; audio: string; duration: number; speechDuration: number; timestamps?: SpeechTimestamp[] };
 const localInput = ['-protocol_whitelist', 'file,pipe'];
 
 export async function prepareExportAudio(source: string, directory: string, index: number, signal: AbortSignal) {
@@ -24,9 +24,8 @@ export async function prepareExportAudio(source: string, directory: string, inde
 
 export async function renderExportSegment(input: RenderSegment, settings: ExportSettings, directory: string, index: number, taskId: string, signal: AbortSignal) {
   signal.throwIfAborted();
-  const { projectDirectory, styleId } = input;
+  const { projectDirectory } = input;
   const { pause } = input.segment;
-  if (styleId) styleStore(projectDirectory).read(styleId);
   const plan = input.plan;
   if (!plan && input.videos.length !== 1) throw new Error('请由 agent 保存明确画面编排，不能自动均分素材时长');
   const layers = plan?.layers ?? [{ kind: 'asset' as const, assetId: input.videos[0]!.assetId, role: 'background', from: 0, to: input.duration, start: input.videos[0]!.start, x: 0, y: 0, width: 1, height: 1, z: 0 }];
@@ -53,7 +52,7 @@ export async function renderExportSegment(input: RenderSegment, settings: Export
         return [id, { path: source.path, mime: input.assetMimes?.[id] ?? 'application/octet-stream' }];
       }));
       const identities = Object.fromEntries(await Promise.all(Object.entries(assets).map(async ([id, { path, mime }]) => [id, await assetIdentity(path, mime)])));
-      const path = await renderCachedPage({ projectDirectory, styleId, pageId: layer.pageId, assets, ...pageGeometry(layer), duration: layer.to - layer.from, fps: settings.fps, transparent: layer.role === 'overlay', output }, identities, config, taskId, signal);
+      const path = await renderCachedPage({ projectDirectory, pageId: layer.pageId, assets, ...pageGeometry(layer), duration: layer.to - layer.from, fps: settings.fps, transparent: layer.role === 'overlay', output }, identities, config, taskId, signal);
       sources.push({ path, rendered: true }); continue;
     }
     const source = input.videos.find(video => video.assetId === layer.assetId);
@@ -69,10 +68,12 @@ export async function renderExportSegment(input: RenderSegment, settings: Export
     filters.push(`[${index ? 'b' + (index - 1) : 'base'}][v${index}]overlay=x=${Math.round(1920 * layer.x)}:y=${Math.round(1080 * layer.y)}:eof_action=pass:repeatlast=0:enable='gte(t,${layer.from})*lt(t,${layer.to})'[b${index}]`);
   }
   const visual = `b${ordered.length - 1}`;
-  if (styleId) {
+  const choice = input.segment.subtitle;
+  if (choice.mode !== 'off') {
+    if (choice.mode === 'custom') subtitleStore(projectDirectory).read(choice.moduleId);
     const output = join(directory, `subtitle-${index}.mkv`);
     const path = await renderCachedPage({
-      projectDirectory, styleId, subtitleText: input.segment.text, assets: {}, width: 1920, height: 1080,
+      projectDirectory, subtitle: choice, subtitleText: input.segment.text, assets: {}, width: 1920, height: 1080,
       subtitleWords: input.timestamps?.map(({ word, startTime, endTime }) => ({ text: word, start: startTime, end: endTime })) ?? [],
       duration: input.speechDuration, fps: settings.fps, transparent: true, output,
     }, {}, join(directory, `subtitle-${index}.json`), taskId, signal);

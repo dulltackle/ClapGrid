@@ -174,12 +174,12 @@ test('成片接触印样按导出时的片段边界排列，旧成片仍可按�
   expect(oldSheet.frames[0]).toMatchObject({ time: 1.2, order: null, segmentId: null, segmentTime: null, label: '1.200s' });
 }, 60000);
 
-test('接触印样拒绝非法采样、过期预览和不可用产物，无风格预览仍可取帧', async ({ createDirectory, execBytes, startService, openConnection }) => {
+test('接触印样拒绝非法采样、过期预览和不可用产物，默认字幕预览可取帧', async ({ createDirectory, execBytes, startService, openConnection }) => {
   const p = await pageProject({ createDirectory, execBytes, startService });
   const page = await p.importPage("window.render=()=>{document.body.style.background='red'};window.READY=true");
   await p.save([fullPage(page, p.duration)]);
   const preview = await p.task();
-  expect(preview).toMatchObject({ state: 'succeeded', preview: { subtitleIssue: '未设置项目风格，预览不含字幕' } });
+  expect(preview).toMatchObject({ state: 'succeeded' });
   const review = await reviewTools(p.service.url, openConnection);
   async function rejects(taskId: string, sampling: Record<string, unknown>, reason: RegExp) {
     const result = await review.sample(taskId, sampling);

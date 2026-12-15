@@ -7,7 +7,7 @@ import { queryStatus, queryVisualContext } from '../../src/shared/client.js';
 import type { ResourceFixtures } from './resource-test.js';
 import type { ExportTask, SpeechTimestamp, VisualPlan } from '../../src/shared/contracts.js';
 
-export async function pageProject(resources: Pick<ResourceFixtures, 'createDirectory' | 'execBytes' | 'startService'>, audioDuration: number | { rate: number; samples: number } = 1, styled = false, text = '页面合成', words?: SpeechTimestamp[]) {
+export async function pageProject(resources: Pick<ResourceFixtures, 'createDirectory' | 'execBytes' | 'startService'>, audioDuration: number | { rate: number; samples: number } = 1, customSubtitle = false, text = '页面合成', words?: SpeechTimestamp[]) {
   const root = resources.createDirectory(join(tmpdir(), 'clapgrid-page-render-'));
   const audio = join(root, 'voice.mp3');
   const source = typeof audioDuration === 'number' ? `sine=duration=${audioDuration}` : `sine=sample_rate=${audioDuration.rate},atrim=end_sample=${audioDuration.samples}`;
@@ -26,15 +26,16 @@ export async function pageProject(resources: Pick<ResourceFixtures, 'createDirec
   await post('/api/speech/submit', { requestId: randomUUID(), segmentId });
   await expect.poll(async () => (await fetch(service.url + '/api/speech').then(r => r.json())).audio.length).toBe(1);
   await post('/api/codex/export-settings', { expected: (await queryStatus(service.url)).snapshot.exportSettings, settings: { codec: 'libx264', fps: 25 } });
-  const styleDirectory = join(root, 'style');
-  cpSync(new URL('../fixtures/style', import.meta.url), styleDirectory, { recursive: true });
-  async function setStyle(sourceDirectory: string | null) {
-    const expected = (await queryStatus(service.url)).snapshot.projectStyle?.styleId ?? null;
-    const styleId = sourceDirectory ? (await post('/api/codex/import-style', { sourceDirectory })).style.styleId : null;
-    await post('/api/codex/project-style', { expected, styleId });
-    return styleId;
+  const subtitleDirectory = join(root, 'subtitle');
+  cpSync(new URL('../fixtures/subtitle', import.meta.url), subtitleDirectory, { recursive: true });
+  async function setSubtitle() {
+    const { moduleId } = (await post('/api/codex/import-subtitle', { sourceDirectory: subtitleDirectory })).subtitle;
+    const expected = (await queryStatus(service.url)).snapshot.segments[0]!;
+    const result = await post('/api/codex/modify', { changes: [{ kind: 'subtitle', expected, subtitle: { mode: 'custom', moduleId } }] });
+    expect(result.summary.applied).toBe(1);
+    return moduleId;
   }
-  if (styled) await setStyle(styleDirectory);
+  if (customSubtitle) await setSubtitle();
   const context = await queryVisualContext(service.url, segmentId);
   async function importPage(script: string) {
     const sourceDirectory = join(root, randomUUID()); mkdirSync(sourceDirectory);
@@ -59,6 +60,6 @@ export async function pageProject(resources: Pick<ResourceFixtures, 'createDirec
     }, { timeout }).toBe(true);
     return task!;
   }
-  return { root, options, service, post, segmentId, duration: context.duration, styleDirectory, setStyle, importPage, save, task };
+  return { root, options, service, post, segmentId, duration: context.duration, subtitleDirectory, setSubtitle, importPage, save, task };
 }
 export const fullPage = (pageId: string, duration: number): Extract<VisualPlan['layers'][number], { kind: 'page' }> => ({ kind: 'page', pageId, assetIds: [], role: 'background', from: 0, to: duration, x: 0, y: 0, width: 1, height: 1, z: 0 });

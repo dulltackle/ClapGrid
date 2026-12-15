@@ -118,13 +118,14 @@ test('指定其他相对清单且附加数据由所属命令解释', async ({ co
   assert.equal(result.report.manifest, '制作 清单.json');
 });
 
-test('未知命令不会冒记成功，并保存错误报告', async ({ command, createDirectory }) => {
+for (const name of ['not-a-command', 'sample']) test(`未知命令 ${name} 不会冒记成功，并保存错误报告`, async ({ command, createDirectory }) => {
   const t = { command, createDirectory };
   const f = (await fixture(t));
   const report = join(f.project, '未知命令.json');
-  const result = (await command(process.execPath, [entry, 'not-a-command', '--project', f.project, '--report', report], { encoding: 'utf8' }));
+  const result = (await command(process.execPath, [entry, name, '--project', f.project, '--report', report], { encoding: 'utf8' }));
   assert.equal(result.status, 1);
   assert.equal(JSON.parse(readFileSync(report, 'utf8')).status, 'failed');
+  assert.match(result.stdout, /命令必须是 init、refs、check、evidence、impact、pack 或 verify-package/);
 });
 
 test('项目关闭 checkJs 时仍不能把未检查的制作 JavaScript 类型冒记通过', async ({ command, createDirectory }) => {

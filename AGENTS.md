@@ -8,7 +8,7 @@
 
 ### 视频制作
 
-制作命令、制作清单与交付包相关工作前，读取 `docs/production.md`。为口播片段搭配画面、编写页面或选用风格前，读取 `plugins/clapgrid/skills/open-clapgrid/references/composition.md`；编写或修改内置风格前，读取 `plugins/clapgrid/styles/README.md`。
+制作命令、制作清单与交付包相关工作前，读取 `docs/production.md`。为口播片段搭配画面、编写页面或设置字幕前，读取 `plugins/clapgrid/skills/open-clapgrid/references/composition.md`。
 
 ### Issue tracker
 

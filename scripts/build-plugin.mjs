@@ -42,6 +42,7 @@ await build({
   format: 'esm', target: 'node22', external: ['vite', 'playwright-core'],
   banner: { js: "import { createRequire as clapgridCreateRequire } from 'node:module'; const require = clapgridCreateRequire(import.meta.url);" },
 });
+await cp('src/business/default-subtitle.mjs', `${destination}/dist/business/default-subtitle.mjs`);
 await cp('node_modules/playwright-core', `${destination}/node_modules/playwright-core`, { recursive: true, dereference: true });
 if (reviewOrigin) {
   await build({

@@ -1,4 +1,3 @@
-import { selectTestStyle } from './helpers/project-style.js';
 import { test } from './helpers/resource-test.js';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,7 +18,7 @@ test('相对锚点原子插入空白片段，保留其他内容且兼容末尾�
     const result = await business.modifyBatch(token, {changes:[{kind:'add',text:'',relative:{anchor:before[anchorIndex]!,placement,expectedIds:before.map(s=>s.id)}}]});
     assert.equal(result.summary.applied,1);
     const next = business.getSnapshot().segments;
-    assert.deepEqual(next[expectedIndex],{id:result.results[0]!.id,order:expectedIndex+1,text:'',video:null,pause:0});
+    assert.deepEqual(next[expectedIndex],{id:result.results[0]!.id,order:expectedIndex+1,text:'',video:null,pause:0,subtitle:{mode:'default'}});
     assert.deepEqual(next.filter(s=>s.id!==result.results[0]!.id).map(({order,...s})=>s),before.map(({order,...s})=>s));
     assert.deepEqual(next.map(s=>s.order),Array.from({length:next.length},(_,i)=>i+1));
   }
@@ -74,7 +73,6 @@ for (const task of ['speech','export'] as const) test(`相对插入在 ${task} �
   const root = createDirectory(join(tmpdir(), 'clapgrid-insert-lock-'));
   const business = openBusiness(root,{key:()=> '测试',configPath:'测试',fetch: async () => new Response('data: {"code":20000000}\n\n')});
 
-  if (task === 'export') await selectTestStyle(business);
   business.addSegment('甲'); const before = business.getSnapshot();
   if(task==='speech') business.submitSpeech({requestId:randomUUID(),segmentId:before.segments[0]!.id});
   else business.submitExport();

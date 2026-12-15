@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { mediaProcess } from './media-process.js';
 import { pageBrowserVersion } from './page-browser.js';
 import { verifyMedia } from './video-media.js';
 import { runPageWorker, type PageWorkerInput } from './page-worker-input.js';
+
+let subtitleHash: string | undefined;
+export function defaultSubtitleHash() {
+  return subtitleHash ??= createHash('sha256').update(readFileSync(new URL('../business/default-subtitle.mjs', import.meta.url))).digest('hex');
+}
 
 let rgbEncoderAvailable: Promise<boolean> | undefined;
 
@@ -33,7 +38,8 @@ export async function renderCachedPage(input: PageWorkerInput, assetsIdentity: R
   signal.throwIfAborted();
   const encoder = !input.transparent && await supportsRgbEncoder() ? 'libx264rgb' : 'ffv1';
   signal.throwIfAborted();
-  const key = createHash('sha256').update(JSON.stringify([2, pageBrowserVersion, encoder, content, assetsIdentity])).digest('hex');
+  const builtin = input.subtitleText !== undefined && input.subtitle.mode === 'default' ? defaultSubtitleHash() : undefined;
+  const key = createHash('sha256').update(JSON.stringify([2, pageBrowserVersion, encoder, content, assetsIdentity, builtin])).digest('hex');
   const { directory, staging, exists } = cachePaths(projectDirectory, taskId);
   const name = key + '.mkv';
   if (exists()) {

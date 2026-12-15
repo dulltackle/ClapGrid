@@ -8,7 +8,7 @@ function validatePageMetadata(files: Map<string, Buffer>) {
   if (!metadata) return;
   const value: unknown = JSON.parse(metadata.toString('utf8'));
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('page.json 必须是 JSON 对象');
-  if ('style' in value) throw new Error('page.json 不再接受 style 字段，请改用 /style/ 引用项目风格');
+  if ('style' in value) throw new Error('page.json 不再接受 style 字段，请将绘制依赖随页面一起导入');
 }
 
 // 启发式扫描：字符串和注释也可能命中，不作为导入门槛。

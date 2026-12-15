@@ -81,22 +81,52 @@ function pages(ctx, chars, first, maxWidth, starts, duration) {
   return result;
 }
 
-export function subtitleLines(ctx, text, maxWidth, t, duration, words) {
+function subtitleLines(ctx, text, maxWidth, t, duration, words) {
   const chars = Array.from(graphemes.segment(text.trim()), ({ segment }) => segment);
   const first = wrap(ctx, chars, 0, chars.length, maxWidth);
   if (first.end === chars.length) return first.lines;
 
-  const starts = timestampStarts(chars, words, duration);
-  let layout = starts && pages(ctx, chars, first, maxWidth, starts, duration);
+  const timestamps = timestampStarts(chars, words, duration);
+  let layout = timestamps && pages(ctx, chars, first, maxWidth, timestamps, duration);
   if (!layout) {
+    // 词组内可能恰好需要换页。只在相邻已知时间之间按非空白字数分配，保留其他页首。
     let count = 0;
-    const offsets = chars.map(char => {
-      const offset = count;
-      if (char.trim()) count++;
-      return offset;
-    });
-    // 空白不参与计时。没有可对齐的页首时间戳时，按每页字数分配整段时长。
-    layout = pages(ctx, chars, first, maxWidth, offsets.map(offset => offset * duration / count), duration);
+    const offsets = chars.map(char => char.trim() ? count++ : count);
+    offsets.push(count);
+    const starts = [0];
+    let from = 0;
+    for (let to = 1; to <= chars.length; to++) {
+      const time = to === chars.length ? duration : timestamps?.[to];
+      if (!(time > starts[from]) || (to < chars.length && time >= duration)) continue;
+      const span = offsets[to] - offsets[from];
+      for (let i = from + 1; i < to; i++) {
+        starts[i] = starts[from] + (offsets[i] - offsets[from]) * (time - starts[from]) / span;
+      }
+      starts[to] = time;
+      from = to;
+    }
+    layout = pages(ctx, chars, first, maxWidth, starts, duration);
   }
   return layout.findLast(page => page.start <= t)?.lines ?? layout[0].lines;
+}
+
+export const subtitleRegion = { x: 104, y: 880, width: 1712, height: 164 };
+
+export function drawSubtitle(ctx, text, t, duration, words) {
+  if (!text.trim()) return;
+  const { x, y, width, height } = subtitleRegion;
+  const maxWidth = width - 76;
+  ctx.font = '400 52px "Noto Sans CJK SC", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#000';
+  ctx.fillStyle = '#fff';
+  const lines = subtitleLines(ctx, text, maxWidth, t, duration, words);
+  lines.forEach((line, index) => {
+    const baseline = y + height / 2 + (index - (lines.length - 1) / 2) * 66;
+    ctx.strokeText(line, x + width / 2, baseline, maxWidth);
+    ctx.fillText(line, x + width / 2, baseline, maxWidth);
+  });
 }

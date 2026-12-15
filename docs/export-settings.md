@@ -13,7 +13,7 @@
 
 保存和导出校验会实际编码与解码临时视频，确认所选参数和兼容预览所需组件可用。设置保存遵守普通修改权和任务锁，下一次导出使用当前设置。
 
-全片导出前须由 agent 设置项目风格。项目风格决定字幕的字体、排版和出场方式。每个口播片段的文案由风格字幕模块逐帧绘制成透明层，从开口显示到片段结束，叠在画面最上层。未设置项目风格时仍可制作片段合成预览，预览会标明字幕缺失的原因。字幕模块约定见[内置风格](../plugins/clapgrid/styles/README.md#字幕模块)，选用与设置流程见[画面编排制作约定](../plugins/clapgrid/skills/open-clapgrid/references/composition.md#风格)。
+预览和成片按口播片段叠加字幕。默认启用，用户通过对话改用自定义模块或关闭。全部关闭也可导出。详见[画面编排制作约定](../plugins/clapgrid/skills/open-clapgrid/references/composition.md#字幕)。
 
 在「编辑设置」中选择音频文件即可导入或替换。支持 MP3、WAV、FLAC、Ogg、M4A、AAC、Matroska／WebM 和 AIFF 中可解码的音频。导入将原件复制到项目，移除和替换保留已有文件，许可由用户负责。业务 MCP 可用 `clapgrid_export_settings` 读取背景乐，再调用 `clapgrid_set_background_music`。`expected` 填当前背景乐的 ID，未设置时填 `null`。`sourcePath` 填用户明确指定的绝对路径，移除时填 `null`。
 

@@ -62,7 +62,7 @@ test('MCP 修改和查询与面板 HTTP 读取同一服务，服务离线时明�
   await mcp.connect(serverTransport);
   await client.connect(clientTransport);
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name), ['clapgrid_host_context', 'clapgrid_prepare_panel', 'clapgrid_status', 'clapgrid_modify', 'clapgrid_query_segments', 'clapgrid_prepare_edit', 'clapgrid_process_segments', 'clapgrid_import_style', 'clapgrid_set_project_style', 'clapgrid_import_page', 'clapgrid_check_page', 'clapgrid_page_frames', 'clapgrid_contact_sheet', 'clapgrid_import_material', 'clapgrid_visual_context', 'clapgrid_preview_segment', 'clapgrid_visual_previews', 'clapgrid_import_video', 'clapgrid_submit_speech', 'clapgrid_submit_speech_batch', 'clapgrid_speech_status', 'clapgrid_set_voice', 'clapgrid_export_settings', 'clapgrid_set_export_settings', 'clapgrid_set_background_music', 'clapgrid_submit_export', 'clapgrid_export_status', 'clapgrid_cancel_export']);
+  assert.deepEqual(tools.map(tool => tool.name), ['clapgrid_host_context', 'clapgrid_prepare_panel', 'clapgrid_status', 'clapgrid_modify', 'clapgrid_query_segments', 'clapgrid_prepare_edit', 'clapgrid_process_segments', 'clapgrid_import_subtitle', 'clapgrid_import_page', 'clapgrid_check_page', 'clapgrid_page_frames', 'clapgrid_contact_sheet', 'clapgrid_import_material', 'clapgrid_visual_context', 'clapgrid_preview_segment', 'clapgrid_visual_previews', 'clapgrid_import_video', 'clapgrid_submit_speech', 'clapgrid_submit_speech_batch', 'clapgrid_speech_status', 'clapgrid_set_voice', 'clapgrid_export_settings', 'clapgrid_set_export_settings', 'clapgrid_set_background_music', 'clapgrid_submit_export', 'clapgrid_export_status', 'clapgrid_cancel_export']);
   const saved = await client.callTool({ name: 'clapgrid_modify', arguments: {
     changes: [{ kind: 'add', text: 'MCP 读取已保存文案' }],
   } });
@@ -70,6 +70,7 @@ test('MCP 修改和查询与面板 HTTP 读取同一服务，服务离线时明�
   const status = (saved.structuredContent as { status: unknown }).status;
   const result = await client.callTool({ name: 'clapgrid_status', arguments: {} });
   assert.deepEqual(result.structuredContent, status);
+  assert.doesNotMatch(JSON.stringify(status), /projectStyle/);
   assert.deepEqual(await (await fetch(`${service.url}/api/status`)).json(), status);
   const queried = await client.callTool({ name: 'clapgrid_query_segments', arguments: { scope: { kind: 'query', textContains: 'MCP' } } });
   assert.notEqual(queried.isError, true);
@@ -242,4 +243,45 @@ test('MCP 导入保留两级派生来源、独立素材身份，并拒绝无效�
   const reopened = await startService(options);
   const { queryStatus } = await import('../src/shared/client.js');
   verifyChain((await queryStatus(reopened.url)).snapshot.assets);
+});
+
+test('MCP 在勾选范围复用字幕模块，单段关闭、全片恢复默认，重开保留选择', async ({ createDirectory, openConnection, startService }) => {
+  const root = createDirectory(join(tmpdir(), 'clapgrid-subtitles-'));
+  const options = { projectDirectory: join(root, 'project'), panelDirectory: root, port: 0 };
+  writeFileSync(join(root, 'index.html'), 'ClapGrid');
+  const service = await startService(options);
+  const mcp = openConnection(() => createBusinessMcp(service.url));
+  const client = openConnection(() => new Client({ name: '字幕测试', version: '1' }));
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await mcp.connect(b);
+  await client.connect(a);
+  async function call(name: string, args: Record<string, unknown>) {
+    const result = await client.callTool({ name, arguments: args });
+    assert.notEqual(result.isError, true, JSON.stringify(result.content));
+    return result.structuredContent as Record<string, unknown>;
+  }
+  const segments = async () => (await call('clapgrid_query_segments', { scope: { kind: 'all' } })).segments as Segment[];
+  await call('clapgrid_modify', { changes: [{ kind: 'paste', text: '甲\n乙\n丙' }] });
+  const initial = await segments();
+  const defaults = { mode: 'default' };
+  assert.deepEqual(initial.map(s => s.subtitle), [defaults, defaults, defaults]);
+  const sourceDirectory = join(root, 'captions');
+  mkdirSync(sourceDirectory);
+  writeFileSync(join(sourceDirectory, 'subtitle.js'), 'export const subtitleRegion={x:0,y:900,width:1800,height:100}; export function drawSubtitle(){}');
+  const { moduleId } = (await call('clapgrid_import_subtitle', { sourceDirectory })).subtitle as { moduleId: string };
+  const custom = { mode: 'custom', moduleId };
+  const table = await connectTable(service.url);
+  await table.select([initial[0]!.id, initial[2]!.id]);
+  await call('clapgrid_process_segments', { scope: { kind: 'selected' }, expected: initial, action: { kind: 'subtitle', subtitle: custom } });
+  await table.close();
+  assert.deepEqual((await segments()).map(s => s.subtitle), [custom, defaults, custom]);
+  const disable = (expected: Segment) => call('clapgrid_modify', { changes: [{ kind: 'subtitle', expected, subtitle: { mode: 'off' } }] });
+  assert.deepEqual((await disable(initial[0]!)).summary, { applied: 0, changed: 1, deleted: 0, failed: 0 });
+  await call('clapgrid_process_segments', { scope: { kind: 'all' }, expected: await segments(), action: { kind: 'subtitle', subtitle: defaults } });
+  assert.deepEqual(await segments(), initial);
+  await disable(initial[1]!);
+  await service.close();
+  const reopened = await startService(options);
+  const { snapshot } = await fetch(reopened.url + '/api/status').then(r => r.json());
+  assert.deepEqual(snapshot.segments.map((s: Segment) => s.subtitle), [defaults, { mode: 'off' }, defaults]);
 });

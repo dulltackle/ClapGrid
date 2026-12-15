@@ -1,13 +1,13 @@
 import { inspectPages } from './page-inspection.js';
 import { type CheckPage, type PageFrames, type Segment, type SpeechTimestamp } from '../shared/contracts.js';
-import { styleStore } from './styles.mjs';
+import { subtitleStore } from './subtitles.js';
 import { pageStore } from './pages.js';
 import { layerAssets } from '../shared/contracts.js';
 import { SERVICE_CLEANUP_MS, beforeServiceDeadline, ServiceCleanupError } from '../service-cleanup.js';
 import { projectAccess } from './project-access.js';
 import { exportTasks } from './export-tasks.js';
 import { verifyExportMedia } from './export-media.js';
-import { defaultExportSettings, exportSettingsSchema, projectStyleSchema, setProjectStyleSchema, type SetProjectStyle, exportOutput, updateExportSettingsSchema, type UpdateExportSettings, type ExportStatus } from '../shared/contracts.js';
+import { defaultExportSettings, exportSettingsSchema, exportOutput, updateExportSettingsSchema, type UpdateExportSettings, type ExportStatus } from '../shared/contracts.js';
 import { speechTasks } from './speech-tasks.js';
 import { durationsMatch, segmentTiming, type SpeechRuntime } from './speech.js';
 import { setImmediate } from 'node:timers/promises';
@@ -46,11 +46,9 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
   db.exec('PRAGMA busy_timeout = 1000; PRAGMA synchronous = FULL;');
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version);
   if (version > projectFormatVersion) throw new Error('项目格式更新，请升级 ClapGrid');
-  // 旧版通过数据库文件头判断兼容性，升级必须直接提交到主文件。
-  if (version > 0 && version < projectFormatVersion) db.exec('PRAGMA journal_mode = DELETE');
+  if (version && version < projectFormatVersion) throw new Error('项目格式过旧，请用原版本打开');
   db.exec(`
     BEGIN IMMEDIATE;
-    CREATE TABLE IF NOT EXISTS project_style (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS export_settings (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS background_music (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS segments (
@@ -58,6 +56,7 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       position INTEGER NOT NULL UNIQUE CHECK (position > 0),
       text TEXT NOT NULL,
       pause REAL NOT NULL DEFAULT 0,
+      subtitle TEXT NOT NULL DEFAULT '{"mode":"default"}',
       pause_revision INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS video_assets (
@@ -78,25 +77,12 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       created_at TEXT NOT NULL
     );
   `);
-  const segmentColumns = db.prepare('PRAGMA table_info(segments)').all();
-  if (!segmentColumns.some(column => column.name === 'pause')) {
-    db.exec('ALTER TABLE segments ADD COLUMN pause REAL NOT NULL DEFAULT 0; ALTER TABLE segments ADD COLUMN pause_revision INTEGER NOT NULL DEFAULT 0');
-  }
-  if (segmentColumns.some(column => column.name === 'visual_note')) {
-    db.exec('ALTER TABLE segments DROP COLUMN visual_note');
-    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'export_tasks'").get()) {
-      // 旧预览的输入快照也含说明。保留任务与产物，只清掉用于判断当前性的旧输入。
-      db.exec(`UPDATE export_tasks SET value = json_set(value, '$.preview.input', '')
-        WHERE json_type(value, '$.preview') = 'object'`);
-    }
-  }
   db.exec(`PRAGMA user_version = ${projectFormatVersion}; COMMIT; PRAGMA journal_mode = WAL;`);
   db.prepare('INSERT OR IGNORE INTO project_identity VALUES (1, ?, ?)')
     .run(randomUUID(), new Date().toISOString());
-  function getProjectStyle() {
-    const row = db.prepare('SELECT value FROM project_style WHERE singleton = 1').get();
-    return row ? projectStyleSchema.parse(JSON.parse(String(row.value))) : null;
-  }
+  const videoBySegment = db.prepare('SELECT asset_id AS assetId, start FROM segment_video WHERE segment_id = ?');
+  const additionalBySegment = db.prepare('SELECT asset_id AS assetId, start FROM segment_additional_videos WHERE segment_id = ? ORDER BY position');
+  const visualsBySegment = db.prepare('SELECT materials, composition FROM segment_visuals WHERE segment_id = ?');
   function getSnapshot(): Snapshot {
     const row = db.prepare('SELECT id, created_at FROM project_identity WHERE singleton = 1').get()!;
     return snapshotSchema.parse({
@@ -104,12 +90,11 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       storage: { database, mediaDirectory },
       exportSettings: getExportSettings(),
       backgroundMusic: getBackgroundMusic(),
-      projectStyle: getProjectStyle(),
-      segments: db.prepare('SELECT id, ROW_NUMBER() OVER (ORDER BY position) AS "order", text, pause, pause_revision AS pauseRevision FROM segments ORDER BY position').all().map(({ pauseRevision, ...segment }) => {
-        const video = db.prepare('SELECT asset_id AS assetId, start FROM segment_video WHERE segment_id = ?').get(segment.id!);
-        const additionalVideos = db.prepare('SELECT asset_id AS assetId, start FROM segment_additional_videos WHERE segment_id = ? ORDER BY position').all(segment.id!);
-        const legacy = { ...segment, video: video ?? null, ...(additionalVideos.length ? { additionalVideos } : {}) };
-        const visuals = db.prepare('SELECT materials, composition FROM segment_visuals WHERE segment_id = ?').get(segment.id!);
+      segments: db.prepare('SELECT id, ROW_NUMBER() OVER (ORDER BY position) AS "order", text, pause, subtitle, pause_revision AS pauseRevision FROM segments ORDER BY position').all().map(({ pauseRevision, subtitle, ...segment }) => {
+        const video = videoBySegment.get(segment.id!);
+        const additionalVideos = additionalBySegment.all(segment.id!);
+        const legacy = { ...segment, subtitle: JSON.parse(String(subtitle)), video: video ?? null, ...(additionalVideos.length ? { additionalVideos } : {}) };
+        const visuals = visualsBySegment.get(segment.id!);
         if (!visuals) return legacy;
         const materials = JSON.parse(String(visuals.materials));
         // 文案变化使配音和预览过时；时长一致时保留现有画面编排。
@@ -212,25 +197,10 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       if (!changes.length) return { results: [], summary: { applied: 0, changed: 0, deleted: 0, failed: 0 } };
       return business.modifyBatch(token, { changes });
     },
-    async importStyle(token: string, sourceDirectory: string, workspaceDirectory: string) {
+    async importSubtitle(token: string, sourceDirectory: string, workspaceDirectory: string) {
       await access.verifyEdit(token); verify();
-      return styleStore(projectDirectory).import(sourceDirectory, workspaceDirectory);
-    },
-    getProjectStylePoster(styleId: string) {
-      verify();
-      if (getProjectStyle()?.styleId === styleId) return styleStore(projectDirectory).read(styleId).files.get('poster.jpg');
-    },
-    async setProjectStyle(token: string, input: SetProjectStyle) {
-      const { expected, styleId } = setProjectStyleSchema.parse(input);
-      await access.verifyEdit(token);
-      return commit(() => {
-        if ((getProjectStyle()?.styleId ?? null) !== expected) throw new Error('项目风格已变化，请重新读取后修改');
-        if (styleId === null) db.exec('DELETE FROM project_style WHERE singleton = 1');
-        else {
-          const { metadata } = styleStore(projectDirectory).read(styleId);
-          db.prepare('INSERT OR REPLACE INTO project_style VALUES (1, ?)').run(JSON.stringify({ styleId, ...metadata }));
-        }
-      }, token).projectStyle;
+      const { contentId, fileCount, bytes } = subtitleStore(projectDirectory).import(sourceDirectory, workspaceDirectory);
+      return { moduleId: contentId, fileCount, bytes };
     },
     async importPage(token: string, sourceDirectory: string, workspaceDirectory: string) {
       await access.verifyEdit(token); verify();
@@ -362,8 +332,8 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       const { pause, composition, visualVersion } = segment;
       const { duration, speechDuration } = await segmentTiming(audio.path, pause, signal);
       const latest = getSnapshot().segments.find(item => item.id === segmentId);
-      if ((getProjectStyle()?.styleId ?? null) !== (snapshot.projectStyle?.styleId ?? null) || JSON.stringify(latest) !== JSON.stringify(segment) || speech.getCurrentSpeechAudio(segmentId) !== audio.path) throw new Error('制作输入已变化，请重新查询');
-      return { projectStyle: snapshot.projectStyle, page: { canvas: { width: 1920, height: 1080 }, fps: snapshot.exportSettings.fps, assetUrls: Object.fromEntries(segmentMaterials(segment).map(id => [id, `/assets/${id}`])), limits: { files: 256, bytes: 33554432 }, readyTimeoutSeconds: 120, style: { moduleUrl: '/style/lib/', importTool: 'clapgrid_import_style', setTool: 'clapgrid_set_project_style', limits: { files: 256, bytes: 33554432 } } }, segment, assets: snapshot.assets.filter(asset => segmentMaterials(segment).includes(asset.id)), duration, pause, speechDuration, timestamps: segmentTimestamps(audio.timestamps, pause) ?? null,
+      if (JSON.stringify(latest) !== JSON.stringify(segment) || speech.getCurrentSpeechAudio(segmentId) !== audio.path) throw new Error('制作输入已变化，请重新查询');
+      return { page: { canvas: { width: 1920, height: 1080 }, fps: snapshot.exportSettings.fps, assetUrls: Object.fromEntries(segmentMaterials(segment).map(id => [id, `/assets/${id}`])), limits: { files: 256, bytes: 33554432 }, readyTimeoutSeconds: 120 }, segment, assets: snapshot.assets.filter(asset => segmentMaterials(segment).includes(asset.id)), duration, pause, speechDuration, timestamps: segmentTimestamps(audio.timestamps, pause) ?? null,
         compositionCurrent: !!composition && composition.inputVersion === visualVersion && durationsMatch(composition.duration, duration) };
     },
     async inspectPage(input: CheckPage | PageFrames, signal: AbortSignal) {
@@ -388,7 +358,7 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
           catch (error) { speechIssue = `无可用于对齐的配音：${(error as Error).message}`; }
         }
         return await inspectPages({ projectDirectory, segmentId: segment.id, text: segment.text, timestamps, speechIssue,
-          styleId: snapshot.projectStyle?.styleId, settings: snapshot.exportSettings, layers, sampling, signal,
+          subtitle: segment.subtitle, settings: snapshot.exportSettings, layers, sampling, signal,
           asset(id) {
             const asset = snapshot.assets.find(asset => asset.id === id);
             if (!asset) throw new Error('页面声明的素材缺失');
@@ -442,8 +412,8 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
       const submittedOrder = new Map(getSnapshot().segments.map(segment => [segment.id, segment.order]));
       const matches = (current: Segment, expected: Segment) => current.text === expected.text && current.pause === expected.pause
         && (submittedOrder.get(current.id) ?? current.order) === expected.order
-        && JSON.stringify([current.materials, current.composition, current.visualVersion, current.video, current.additionalVideos ?? []])
-          === JSON.stringify([expected.materials, expected.composition, expected.visualVersion, expected.video, expected.additionalVideos ?? []]);
+        && JSON.stringify([current.subtitle, current.materials, current.composition, current.visualVersion, current.video, current.additionalVideos ?? []])
+          === JSON.stringify([expected.subtitle, expected.materials, expected.composition, expected.visualVersion, expected.video, expected.additionalVideos ?? []]);
       for (const [index, change] of changes.entries()) {
         await setImmediate();
         await access.verifyEdit(token);
@@ -548,7 +518,10 @@ function initializeBusiness(db: DatabaseSync, { projectDirectory, database, medi
               result = { index, id, outcome: 'changed', message: '目标内容已变化，请核对最新内容后重新提交', current }; return;
             }
             if (change.kind === 'edit') db.prepare('UPDATE segments SET text = ? WHERE id = ?').run(change.text, id!);
-            else if (change.kind === 'pause') {
+            else if (change.kind === 'subtitle') {
+              if (change.subtitle.mode === 'custom') subtitleStore(projectDirectory).read(change.subtitle.moduleId);
+              db.prepare('UPDATE segments SET subtitle = ? WHERE id = ?').run(JSON.stringify(change.subtitle), id!);
+            } else if (change.kind === 'pause') {
               if (current.pause !== change.seconds) db.prepare('UPDATE segments SET pause = ?, pause_revision = pause_revision + 1 WHERE id = ?').run(change.seconds, id!);
             }
             else if (change.kind === 'materials') {

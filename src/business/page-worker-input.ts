@@ -1,16 +1,16 @@
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import type { VisualPlan } from '../shared/contracts.js';
+import type { Subtitle, VisualPlan } from '../shared/contracts.js';
 import type { PixelBox } from './page-diagnostics.js';
 import { mediaProcess } from './media-process.js';
 
 export type PageLayer = Extract<VisualPlan['layers'][number], { kind: 'page' }>;
 export type PageWorkerInput = {
-  projectDirectory: string; styleId?: string; assets: Record<string, { path: string; mime: string }>;
+  projectDirectory: string; assets: Record<string, { path: string; mime: string }>;
   width: number; height: number; duration: number; fps: number; transparent: boolean; output: string;
   diagnostic?: { kind: 'check'; x: number; y: number; scaleX: number; scaleY: number; subtitle?: PixelBox } | { kind: 'frames'; times: number[] } | { kind: 'subtitle-region' };
 } & ({ pageId: string; subtitleText?: never; subtitleWords?: never } | {
-  pageId?: never; subtitleText: string; subtitleWords?: { text: string; start: number; end: number }[];
+  pageId?: never; subtitle: Exclude<Subtitle, { mode: 'off' }>; subtitleText: string; subtitleWords?: { text: string; start: number; end: number }[];
 });
 export type PageWorkerConfig = PageWorkerInput & { encoder?: 'ffv1' | 'libx264rgb' };
 

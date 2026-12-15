@@ -10,7 +10,7 @@ test.for([false, true])('字幕从开口起按原配音时长和字级时间戳�
   const words = hasTimestamps ? [{ word: '风。', startTime: 0.1, endTime: 0.6, confidence: 0.9 }] : undefined;
   const p = await pageProject({ createDirectory, execBytes, startService }, { rate: 44100, samples: 44104 }, false, '风。', words);
   const expected = hasTimestamps ? [{ text: '风。', start: 0.1, end: 0.6 }] : [];
-  writeFileSync(join(p.styleDirectory, 'lib/subtitle.js'), `
+  writeFileSync(join(p.subtitleDirectory, 'subtitle.js'), `
     export const subtitleRegion = { x: 80, y: 900, width: 1760, height: 132 };
     export function drawSubtitle(ctx, text, t, duration, words) {
       if (JSON.stringify(words) !== ${JSON.stringify(JSON.stringify(expected))}) throw new Error('字幕收到的时间戳不符：' + JSON.stringify(words));
@@ -19,7 +19,7 @@ test.for([false, true])('字幕从开口起按原配音时长和字级时间戳�
       ctx.fillRect(80, 940, 32, 32);
     }
   `);
-  await p.setStyle(p.styleDirectory);
+  await p.setSubtitle();
   const { segment } = await queryVisualContext(p.service.url, p.segmentId);
   await p.post('/api/codex/modify', { changes: [{ kind: 'pause', expected: segment, seconds: 0.31 }] });
   const pageId = await p.importPage("window.DUR=1.310090702947846;window.render=()=>{document.body.style.background='red'};window.READY=true");
@@ -111,9 +111,9 @@ test('透明页面按局部时间与层级叠加，透明区域保留下层视�
     { ...fullPage(pageId, p.duration), role: 'overlay', z: 1, from: 0.2, to: 0.8, x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
   ], [asset.id]);
   const task = await p.task();
-  expect(task, JSON.stringify(task)).toMatchObject({ state: 'succeeded', current: true, preview: { subtitleIssue: '未设置项目风格，预览不含字幕' } });
+  expect(task, JSON.stringify(task)).toMatchObject({ state: 'succeeded', current: true });
   const check = await p.post('/api/page/check', { segmentId: p.segmentId });
-  expect(check.subtitle).toEqual({ status: 'not-checked', reason: '未设置项目风格' });
+  expect(check.subtitle).toEqual({ status: 'checked', box: { x: 104, y: 880, width: 1712, height: 164 } });
   const result = join(p.root, 'transparent.mp4'); writeFileSync(result, Buffer.from(await (await fetch(p.service.url + task.output!.url)).arrayBuffer()));
   async function pixel(t: number, x: number, y: number) {
     return [...await execBytes('ffmpeg', ['-v', 'error', '-ss', String(t), '-i', result, '-frames:v', '1', '-vf', `crop=2:2:${x}:${y},scale=1:1`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])];
@@ -254,30 +254,8 @@ test('页面不能绕过请求拦截用 WebRTC 向未声明 UDP 目标发送数�
   }
 }, 60000);
 
-test('页面通过稳定路径引用项目风格，换风格后原页面可继续渲染且旧预览待更新', async ({ createDirectory, execBytes, startService }) => {
+for (const path of ['/style/lib/color.js', '/subtitle/subtitle.js']) test(`页面不能读取未声明路径 ${path}`, async ({ createDirectory, execBytes, startService }) => {
   const p = await pageProject({ createDirectory, execBytes, startService }, 1, true);
-  const pageDirectory = join(p.root, 'styled-page'); mkdirSync(pageDirectory);
-  writeFileSync(join(pageDirectory, 'index.html'), readFileSync(join(p.styleDirectory, 'example/index.html'), 'utf8').replace('window.DUR=1;', `window.DUR=${p.duration};`));
-  const pageId = (await p.post('/api/codex/import-page', { sourceDirectory: pageDirectory })).page.pageId;
-  await p.save([fullPage(pageId, p.duration)]);
-  async function check(channel: number) {
-    const preview = await p.task();
-    expect(preview, JSON.stringify(preview)).toMatchObject({ state: 'succeeded', current: true });
-    const output = join(p.root, 'styled.mp4');
-    writeFileSync(output, Buffer.from(await (await fetch(p.service.url + preview.output!.url)).arrayBuffer()));
-    const pixel = await execBytes('ffmpeg', ['-v', 'error', '-ss', '0.2', '-i', output, '-frames:v', '1', '-vf', 'crop=2:2:100:100,scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
-    expect(pixel[channel]).toBeGreaterThan(220);
-  }
-  await check(0);
-  writeFileSync(join(p.styleDirectory, 'lib/color.js'), `export const color=t=>'blue';`);
-  await p.setStyle(p.styleDirectory);
-  expect((await fetch(p.service.url + '/api/visual-previews').then(r => r.json())).tasks[0].current).toBe(false);
-  await check(2);
-}, 60000);
-
-for (const styled of [false, true]) test(`页面请求未开放的风格路径使任务失败并指明片段（项目有风格：${styled}）`, async ({ createDirectory, execBytes, startService }) => {
-  const p = await pageProject({ createDirectory, execBytes, startService }, 1, styled);
-  const path = styled ? '/styles/' + 'a'.repeat(64) + '/lib/color.js' : '/style/lib/color.js';
   const pageId = await p.importPage(`fetch('${path}').catch(()=>{});window.render=t=>{};window.READY=true`);
   await p.save([fullPage(pageId, p.duration)]);
   const task = await p.task(); expect(task.state).toBe('failed'); expect(task.output).toBeUndefined();
@@ -290,8 +268,8 @@ for (const [module, reason] of [
   ['export const subtitleRegion = [0, 0, 32, 32]; export function drawSubtitle() {}', '有效矩形'],
 ]) test(`非法字幕模块使渲染任务失败并定位片段（${module}）`, async ({ createDirectory, execBytes, startService }) => {
   const p = await pageProject({ createDirectory, execBytes, startService });
-  writeFileSync(join(p.styleDirectory, 'lib/subtitle.js'), module!);
-  await p.setStyle(p.styleDirectory);
+  writeFileSync(join(p.subtitleDirectory, 'subtitle.js'), module!);
+  await p.setSubtitle();
   const pageId = await p.importPage('window.render=()=>{};window.READY=true');
   await p.save([fullPage(pageId, p.duration)]);
   const task = await p.task();
@@ -348,3 +326,38 @@ test('页面自检报告文字与随机画面问题，抽帧保留透明，预�
   const { layers: [passed] } = await p.post('/api/page/check', { segmentId: p.segmentId });
   expect(passed).toMatchObject({ text: { status: 'passed', issues: [] }, determinism: { warnings: [] } });
 }, 60000);
+
+test.for([false, true])('纯视频预览和成片的默认字幕从开口显示两行并换页（时间戳：%s）', { timeout: 60000 }, async (timed, { createDirectory, execBytes, startService }) => {
+  const line = '口'.repeat(20);
+  const last = '一'.repeat(10);
+  const p = await pageProject({ createDirectory, execBytes, startService }, 1, false, [line, line, last].join('\n'), timed ? [
+    { word: line + line, startTime: 0, endTime: 0.24, confidence: 1 },
+    { word: last, startTime: 0.24, endTime: 1, confidence: 1 },
+  ] : undefined);
+  const sourcePath = join(p.root, 'video.mp4');
+  await execBytes('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=gray:s=320x180:d=2:r=25', '-c:v', 'libx264', sourcePath]);
+  const { asset } = await p.post('/api/codex/import-material', { sourcePath });
+  const { segment } = await queryVisualContext(p.service.url, p.segmentId);
+  await p.post('/api/codex/modify', { changes: [{ kind: 'pause', expected: segment, seconds: 0.2 }] });
+  await p.save([{ assetId: asset.id, role: 'background', from: 0, to: 1.2, start: 0, x: 0, y: 0, width: 1, height: 1, z: 0 }], [asset.id]);
+  for (const kind of ['preview', 'export'] as const) {
+    const task = await p.task(kind);
+    expect(task, JSON.stringify(task)).toMatchObject({ state: 'succeeded' });
+    async function lines(time: number) {
+      const frame = await execBytes('ffmpeg', ['-v', 'error', '-ss', String(time), '-i', task.output!.path, '-frames:v', '1', '-vf', 'crop=1920:200:0:880', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']);
+      expect(frame.length).toBe(1920 * 200);
+      const rows = Array.from({ length: 200 }, (_, y) => frame.subarray(1920 * y, 1920 * (y + 1)).some(x => x > 220));
+      if (rows.some(Boolean)) {
+        expect(frame.some(x => x < 30)).toBe(true);
+        const columns = new Set<number>();
+        frame.forEach((value, i) => { if (value > 220) columns.add(i % 1920); });
+        expect(Math.abs((Math.max(...columns) + Math.min(...columns)) / 2 - 960)).toBeLessThan(10);
+      }
+      return rows.filter((on, i) => on && !rows[i - 1]).length;
+    }
+    expect(await lines(0.16)).toBe(0);
+    expect(await lines(0.2)).toBe(2);
+    expect(await lines(0.6)).toBe(timed ? 1 : 2);
+    expect(await lines(1.08)).toBe(1);
+  }
+});

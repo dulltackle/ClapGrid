@@ -14,7 +14,6 @@ import { RowMenu } from './row-menu.js';
 import { DeleteConfirm } from './delete-confirm.js';
 import { AudioHistoryPanel } from './audio-panels.js';
 import { DetailPanel } from './detail-panel.js';
-import { ProjectStylePanel } from './project-style-panel.js';
 import { VoicePanel } from './voice-panel.js';
 import { segmentFocusCoordinator, type FocusReturn } from './dialog-focus.js';
 import { TaskDetails, taskProgress, isTaskProblem, latestPreviewTask, useExportTasks } from './export-tasks.js';
@@ -168,18 +167,13 @@ export function App() {
     return beginEdit(url, draftId && tableId ? { tableId, draftId } : undefined);
   }));
   const editState = useSyncExternalStore(editing.subscribe, editing.getState);
-  const [detail, setDetail] = useState<'more' | 'voice' | 'paste' | 'tasks' | 'style' | null>(null);
+  const [detail, setDetail] = useState<'more' | 'voice' | 'paste' | 'tasks' | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const exports = useExportTasks(() => { void editing.refresh(() => queryStatus(panelServiceUrl()), setStatus, () => {}); });
   const [exportSettingsOpen, setExportSettingsOpen] = useState(false);
   const [serviceConnectionError, setServiceConnectionError] = useState<Error>();
   const { status, setStatus, speech, visualPreviews, recordingCheck, speechCheck, previewCheck, speechFailed, previewFailed, acceptVoice, acceptSubmission, verifyRetry } = useReviewState(!!serviceConnectionError);
   const speechLocked = !speechFailed && speech?.locked;
-  const projectStyle = status?.snapshot.projectStyle;
-  const hasProjectStyle = !!projectStyle;
-  useEffect(() => {
-    if (!hasProjectStyle) setDetail(current => current === 'style' ? null : current);
-  }, [hasProjectStyle]);
   const [reorderPreview, setReorderPreview] = useState<Segment[] | null>(null);
   const [inlineAudio, setInlineAudio] = useState<SpeechStatus['audio'][number] | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -753,9 +747,6 @@ export function App() {
   const projectPath = status?.snapshot.project.directory.split(/[/\\]/).filter(Boolean) ?? [];
   // 工作空间绑定的服务将项目固定在工作空间下的 clapgrid/。
   const projectName = projectPath.at(window.location.pathname.startsWith('/binding/') ? -2 : -1) ?? '口播片段';
-  const projectLabel = projectStyle ? `${projectName} · ${projectStyle.id}` : projectName;
-  const projectTitle = projectStyle?.summary ? `${projectLabel}\n${projectStyle.summary}` : projectLabel;
-  const missingStyle = '未设置项目风格，暂不能导出';
   const versionIssue = panelCompatibility(buildIdentity, status?.buildIdentity, status?.activePanelIdentity);
   const versionMismatch = versionIssue === '版本不一致，请更新插件并重新打开';
   const rendered = useTableVisibility(gridElement, !segments.length);
@@ -796,17 +787,9 @@ export function App() {
     <header className="relative mb-1 flex min-h-8 flex-none flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <div className="flex min-w-0 flex-1 items-center gap-2 max-[600px]:basis-full">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs max-[721px]:hidden"><VideoIcon aria-hidden className="size-5" /></span>
-        <h1 className="m-0 flex min-w-0 max-w-full items-center text-lg leading-tight font-semibold" title={projectTitle}>
+        <h1 className="m-0 flex min-w-0 max-w-full items-center text-lg leading-tight font-semibold" title={projectName}>
           <span className="min-w-0 truncate">{projectName}</span>
-          {projectStyle && <>
-            <span aria-hidden className="shrink-0 whitespace-pre">{' · '}</span>
-            <Button variant="link" size="sm" className="min-w-0 max-w-[80%] px-1 text-sm hover:bg-row-selected aria-expanded:bg-row-selected"
-              aria-haspopup="dialog" aria-expanded={detail === 'style'} onClick={event => openDetail('style', event.currentTarget)}>
-              <span className="truncate">{projectStyle.id}</span><ChevronDownIcon aria-hidden className="size-3" />
-            </Button>
-          </>}
         </h1>
-        {status && !projectStyle && <span id="project-style" title="请在聊天中让 Codex 设置项目风格，再导出全片" className="shrink-0 rounded-md bg-warning-surface px-2 py-1 text-xs text-warning inset-ring inset-ring-warning/15">{missingStyle}</span>}
       </div>
       {searchOpen && <section id="segment-search" className="absolute right-0 top-full z-30 mt-2 flex h-10 w-[424px] max-w-[calc(100%-38px)] max-[400px]:max-w-full items-center gap-1 rounded-lg border border-solid border-input bg-background px-1 shadow-lg max-[361px]:gap-0" role="dialog" aria-modal="false" aria-label="查找口播片段"
         onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); closeSearch(); } }}>
@@ -829,13 +812,12 @@ export function App() {
         <Button variant="ghost" size="sm" className="aria-expanded:bg-row-selected aria-expanded:text-primary max-[800px]:has-[>svg]:px-2" ref={tableFallback}
           title="查找文案（Ctrl+F / ⌘F）" aria-keyshortcuts="Control+f Meta+f" aria-expanded={searchOpen} aria-controls="segment-search"
           onClick={() => { if (searchOpen) searchInput.current?.select(); else { setSearchOpen(true); locate(query, 1, true); } }}><MagnifyingGlassIcon aria-hidden className="min-[600px]:max-[721px]:hidden max-[361px]:hidden" />查找</Button>
-        <Button variant="outline" size="sm" title={status && !projectStyle ? missingStyle : '导出全片，查找与勾选不改变范围'} className="disabled:pointer-events-auto max-[800px]:has-[>svg]:px-2 max-[600px]:ml-auto" disabled={!status?.snapshot.projectStyle || !!error || exports.busy || !exports.exports || exports.exports.locked} aria-describedby={status && !projectStyle ? 'export-scope project-style' : 'export-scope'} onClick={() => { void exports.run(); }}><UploadIcon aria-hidden className="min-[600px]:max-[721px]:hidden max-[361px]:hidden" />导出全片</Button>
+        <Button variant="outline" size="sm" title="导出全片，查找与勾选不改变范围" className="disabled:pointer-events-auto max-[800px]:has-[>svg]:px-2 max-[600px]:ml-auto" disabled={!status || !!error || exports.busy || !exports.exports || exports.exports.locked} aria-describedby="export-scope" onClick={() => { void exports.run(); }}><UploadIcon aria-hidden className="min-[600px]:max-[721px]:hidden max-[361px]:hidden" />导出全片</Button>
         <Button variant="ghost" size="icon-sm" ref={moreButton} aria-label="更多" title="更多操作" aria-haspopup="dialog" aria-expanded={detail === 'more'} onClick={event => openDetail('more', event.currentTarget)}><DotsHorizontalIcon aria-hidden /></Button>
       </div>
       {speechLock && <p role="status" className="m-0 basis-full rounded-md bg-muted px-2 py-1 text-sm text-foreground">{speechLock}</p>}
     </header>
     <p id="export-scope" className="sr-only">全片导出：查找与勾选不改变范围</p>
-    {detail === 'style' && projectStyle && <ProjectStylePanel key={projectStyle.styleId} style={projectStyle} onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
     {detail === 'more' && <DetailPanel title="更多操作" className="w-[360px] gap-2 p-4" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
       <div className="flex flex-col gap-1 border-t border-input pt-2 [&_button]:h-10 [&_button]:justify-start [&_button]:gap-3 [&_button]:px-2 [&_button>svg:first-child]:text-primary [&_button>svg:last-child]:text-muted-foreground">
         <Button variant="ghost" className="disabled:pointer-events-auto" disabled={disabled} title={actionReason} onClick={() => setDetail('paste')}><ClipboardIcon aria-hidden />粘贴多行文案<ChevronRightIcon className="ml-auto" aria-hidden /></Button>

@@ -133,7 +133,7 @@ export function TaskDetails({ speechCheck, previewCheck, progress, speechProblem
         const order = segments.find(segment => segment.id === task.preview?.segmentId)?.order ?? task.segmentBoundaries?.[0]?.order;
         const ready = task.current && !!task.output;
         const Icon = ready ? CheckCircledIcon : ExclamationTriangleIcon;
-        const note = task.outputMessage ?? (ready ? task.preview?.subtitleIssue : undefined);
+        const note = task.outputMessage;
         return <article key={task.id} className="space-y-1 rounded-lg border border-input px-3 py-2">
           <div className="flex flex-wrap items-center justify-between gap-x-2">
             <h4 className={`flex items-center gap-1.5 text-sm font-medium ${ready ? 'text-ok' : 'text-warning'}`}>

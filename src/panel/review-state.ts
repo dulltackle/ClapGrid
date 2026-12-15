@@ -71,8 +71,7 @@ export function useReviewState(disconnected: boolean) {
       const before = previous.status?.snapshot;
       const after = next.snapshot;
       const old = new Map(before?.segments.map(segment => [segment.id, segment]));
-      const settingsChanged = before?.projectStyle?.styleId !== after.projectStyle?.styleId
-        || JSON.stringify(before?.exportSettings) !== JSON.stringify(after.exportSettings);
+      const settingsChanged = JSON.stringify(before?.exportSettings) !== JSON.stringify(after.exportSettings);
       const changes = new Map<string, Changes>();
       for (const segment of after.segments) {
         const prior = old.get(segment.id);

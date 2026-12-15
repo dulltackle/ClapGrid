@@ -136,7 +136,7 @@ function segmentPreviewState(segment: Segment, previews: ReviewedPreview[], prev
   const result = previews.filter(task => task.preview?.segmentId === segment.id && task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).at(-1);
   const check = result ? result.check : previewCheck;
   if (check) return { label: check, reason: '暂不可播放', Icon: ReloadIcon, color: check === '正在核对' ? 'text-running' : 'text-warning' };
-  if (result?.current && result.output) return { label: '已就绪', reason: result.preview?.subtitleIssue, Icon: TriangleRightIcon, color: 'text-ok', ready: result };
+  if (result?.current && result.output) return { label: '已就绪', Icon: TriangleRightIcon, color: 'text-ok', ready: result };
   if (result) return { label: '待更新', reason: result.outputMessage ?? (result.outputStatus === 'cleaned' ? exportFileCleanedMessage : '相关输入已变化'), Icon: ExclamationTriangleIcon, color: 'text-warning' };
   const reason = !segment.composition ? '等待 agent 编排'
     : segment.composition.inputVersion === segment.visualVersion ? '尚未生成合成预览' : '画面编排待更新';

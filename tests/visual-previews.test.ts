@@ -17,8 +17,8 @@ function previewProject({ createDirectory, openConnection }: Pick<ResourceFixtur
   const db = openConnection(() => new DatabaseSync(':memory:'));
   const project: Snapshot = {
     project: { id: randomUUID(), directory, createdAt }, storage: { database: ':memory:', mediaDirectory: directory },
-    exportSettings: defaultExportSettings, projectStyle: null, backgroundMusic: null, assets: [],
-    segments: Array.from({ length: count }, (_, i) => ({ id: randomUUID(), order: i + 1, text: `第 ${i + 1} 句`, video: null, pause: 0 })),
+    exportSettings: defaultExportSettings, backgroundMusic: null, assets: [],
+    segments: Array.from({ length: count }, (_, i) => ({ id: randomUUID(), order: i + 1, text: `第 ${i + 1} 句`, video: null, pause: 0, subtitle: { mode: 'default' } })),
   };
   const snapshot = vi.fn(() => structuredClone(project));
   const access = projectAccess();
@@ -42,7 +42,7 @@ function previewProject({ createDirectory, openConnection }: Pick<ResourceFixtur
   function recordPreview(segmentId: string, input: string, state: 'succeeded' | 'failed' | 'cancelled' = 'succeeded') {
     const id = randomUUID();
     const path = join(directory, 'exports', `2026-01-02T03-04-05-000Z-${id}.mp4`);
-    if (state === 'succeeded') writeFileSync(path, '格式 2 的片段合成预览');
+    if (state === 'succeeded') writeFileSync(path, '片段合成预览');
     db.prepare('INSERT INTO export_tasks VALUES (?, ?)').run(id, JSON.stringify({
       id, createdAt, state, message: state, completed: 1, total: 1, issues: [], warnings: [],
       preview: { segmentId, input }, output: state === 'succeeded' ? { path, url: `/api/exports/${id}/file` } : undefined,
@@ -50,10 +50,9 @@ function previewProject({ createDirectory, openConnection }: Pick<ResourceFixtur
     return { id, path, segmentId, input };
   }
   const previews = project.segments.map(segment => {
-    const { id, order, text, video } = segment;
     const taskId = recordSpeech(segment);
-    const input = JSON.stringify([{ id, order, text, video }, null, defaultExportSettings, defaultVoice, taskId]);
-    return recordPreview(id, input);
+    const input = JSON.stringify([segment, defaultExportSettings, defaultVoice, taskId]);
+    return recordPreview(segment.id, input);
   });
   return { exports, snapshot, status, key, project, recordSpeech, speech, previews, recordPreview };
 }
@@ -115,7 +114,7 @@ test('同一片段保留多份成功预览时逐条比较输入', ({ createDirec
   expect(tasks.at(-1)).toMatchObject({ id: latest.id, output: { path: latest.path } });
 });
 
-test('格式 2 的零停顿预览仍匹配，后续查询按片段和项目的最新输入判断', ({ createDirectory, openConnection }) => {
+test('预览按片段和项目的最新输入判断', ({ createDirectory, openConnection }) => {
   const { exports, project, speech } = previewProject({ createDirectory, openConnection }, 2);
   const current = () => exports.getVisualPreviews().tasks.map(task => task.current);
   const first = project.segments[0]!;
@@ -129,9 +128,9 @@ test('格式 2 的零停顿预览仍匹配，后续查询按片段和项目的�
   expect(current()).toEqual([false, true]);
   first.text = '第 1 句';
   expect(current()).toEqual([true, true]);
-  project.projectStyle = { styleId: 'a'.repeat(64), id: 'style', version: '1', source: null, summary: null, uses: [] };
-  expect(current()).toEqual([false, false]);
-  project.projectStyle = null;
+  first.subtitle = { mode: 'off' };
+  expect(current()).toEqual([false, true]);
+  first.subtitle = { mode: 'default' };
   expect(current()).toEqual([true, true]);
   project.exportSettings = { ...defaultExportSettings, fps: 25 };
   expect(current()).toEqual([false, false]);

@@ -122,7 +122,7 @@ test('不可写的已有报告在归档副作用前被拒绝并保留原件', as
   assert.equal(readFileSync(original, 'utf8'), bytes);
 });
 
-for (const field of ['sample', 'dependencies', 'assets']) test(`归档不能把显式不合格 ${field} 当作缺省空记录`, async ({ command, createDirectory }) => {
+for (const field of ['dependencies', 'assets']) test(`归档不能把显式不合格 ${field} 当作缺省空记录`, async ({ command, createDirectory }) => {
   const t = { command, createDirectory };
   const f = fixture(t);
   if (field === 'assets') Object.assign(f.manifest.segments[0]!, { assets: null });

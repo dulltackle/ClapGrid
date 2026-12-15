@@ -20,7 +20,7 @@ import { openBusiness } from '../business/index.js';
 import { ExportFileCleanedError } from '../business/export-files.js';
 import { setBackgroundMusicSchema } from '../shared/contracts.js';
 import { speechBatchSchema, submitSpeechSchema, voiceSchema, type SegmentScope } from '../shared/contracts.js';
-import { checkPageSchema, pageFramesSchema, contactSheetSchema, importPageSchema, setProjectStyleSchema, submitExportSchema, exportTaskRequestSchema, renameMaterialSchema, importMaterialSchema, importVideoSchema, addSegmentSchema, editSegmentSchema, batchSchema, segmentQuerySchema, selectionSchema, scopedOperationSchema, type ServiceStatus } from '../shared/contracts.js';
+import { checkPageSchema, pageFramesSchema, contactSheetSchema, importPageSchema, submitExportSchema, exportTaskRequestSchema, renameMaterialSchema, importMaterialSchema, importVideoSchema, addSegmentSchema, editSegmentSchema, batchSchema, segmentQuerySchema, selectionSchema, scopedOperationSchema, type ServiceStatus } from '../shared/contracts.js';
 
 /** 心跳复用宿主工作空间核对结果的最长时间。 */
 const HEARTBEAT_HOST_CHECK_MS = 5000;
@@ -507,15 +507,10 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
       if (operation?.edit) {
         const codex = operation.codex;
         await modification.handle(modificationContext, codex ? 'codex' : 'user', async (token, input) => {
-          if (action === 'setProjectStyle') {
-            const parsed = setProjectStyleSchema.safeParse(input);
-            if (!parsed.success) return { status: 400, error: '请提供当前 expected 与目标 styleId，空值用 null 表示' };
-            try { return { data: { projectStyle: await business.setProjectStyle(token, parsed.data) } }; }
-            catch (error) { return { status: 409, error: (error as Error).message }; }
-          } else if (action === 'importStyle') {
+          if (action === 'importSubtitle') {
             const parsed = importPageSchema.safeParse(input);
-            if (!parsed.success) return { status: 400, error: '请提供风格源目录绝对路径' };
-            try { return { data: { style: await business.importStyle(token, parsed.data.sourceDirectory, options.workspaceDirectory ?? dirname(options.projectDirectory)) } }; }
+            if (!parsed.success) return { status: 400, error: '请提供字幕模块源目录绝对路径' };
+            try { return { data: { subtitle: await business.importSubtitle(token, parsed.data.sourceDirectory, options.workspaceDirectory ?? dirname(options.projectDirectory)) } }; }
             catch (error) { return { status: 400, error: (error as Error).message }; }
           } else if (action === 'importPage') {
             const parsed = importPageSchema.safeParse(input);
@@ -610,13 +605,6 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
           else reject(404, '素材不可读取');
         }
         finally { if (descriptor !== undefined) closeSync(descriptor); }
-      } else if (path === '/api/project-style/poster') {
-        try {
-          const poster = business.getProjectStylePoster(url.searchParams.get('styleId') ?? '');
-          if (!poster) { reject(404, '没有可用的风格海报'); return; }
-          response.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': poster.length });
-          response.end(poster);
-        } catch { reject(404, '没有可用的风格海报'); }
       } else if (/^\/api\/visual-context\/[a-f0-9-]{36}$/.test(path)) {
         try { json(await business.getVisualContext(path.split('/').at(-1)!)); } catch (error) { reject(400, (error as Error).message); }
       } else if (path === '/api/visual-previews') {

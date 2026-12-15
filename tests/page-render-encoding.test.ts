@@ -9,11 +9,11 @@ import { test } from './helpers/resource-test.js';
 
 test('不透明页面使用无损 RGB 缓存，缺少编码器时预览和导出回退到 FFV1', { timeout: 90000 }, async ({ createDirectory, execBytes, execText, startService, command }) => {
   const p = await pageProject({ createDirectory, execBytes, startService }, 0.64);
-  writeFileSync(join(p.styleDirectory, 'lib/subtitle.js'), `
+  writeFileSync(join(p.subtitleDirectory, 'subtitle.js'), `
     export const subtitleRegion = { x: 0, y: 0, width: 10, height: 10 };
     export function drawSubtitle(ctx) { ctx.fillStyle = 'rgba(0,128,255,0.5)'; ctx.fillRect(2, 0, 2, 2); }
   `);
-  const styleId = await p.setStyle(p.styleDirectory);
+  await p.setSubtitle();
   const pageId = await p.importPage(`window.render=t=>{document.body.style.background='linear-gradient('+Math.round(t*500)+'deg,#143285,#f83b08,#ffc913)'};window.READY=true`);
   const overlayId = await p.importPage(`window.render=()=>{document.body.innerHTML='<div style="margin-left:2px;width:2px;height:2px;background:rgba(0,128,255,.5)"></div>'};window.READY=true`);
   await p.save([fullPage(pageId, p.duration), { ...fullPage(overlayId, p.duration), role: 'overlay', width: 0.25, height: 0.25, z: 1 }]);
@@ -77,7 +77,7 @@ exec "$CLAPGRID_TEST_FFMPEG" "$@"
   const fallbackFrames = await frameHashes(fallbackKey);
   expect(fallbackFrames).toHaveLength(Math.round(p.duration * 25));
   expect(new Set(fallbackFrames).size).toBeGreaterThan(1);
-  const legacyKey = createHash('sha256').update(JSON.stringify([1, pageBrowserVersion, { styleId, pageId, width: 1920, height: 1080, duration: p.duration, fps: 25, transparent: false }, {}])).digest('hex') + '.mkv';
+  const legacyKey = createHash('sha256').update(JSON.stringify([1, pageBrowserVersion, { pageId, width: 1920, height: 1080, duration: p.duration, fps: 25, transparent: false }, {}])).digest('hex') + '.mkv';
   expect(fallbackKey).not.toBe(legacyKey);
   copyFileSync(join(cache, fallbackKey), join(cache, legacyKey));
 

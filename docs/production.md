@@ -1,6 +1,6 @@
 # 项目制作命令
 
-统一入口是 `npm run production -- <命令> --project <项目根目录>`，也可直接调用 `node scripts/production.mjs`；命令为 `init`、`refs`、`check`、`evidence`、`sample`、`impact`、`pack`、`verify-package`。项目由工作空间决定，不按对话或 Git 分支另建项目身份。日常制作和相关检查只需 Node；`check` 与 `sample` 另需真实 FFmpeg、ffprobe 及项目自己的制作依赖。
+统一入口是 `npm run production -- <命令> --project <项目根目录>`，也可直接调用 `node scripts/production.mjs`；命令为 `init`、`refs`、`check`、`evidence`、`impact`、`pack`、`verify-package`。项目由工作空间决定，不按对话或 Git 分支另建项目身份。日常制作和相关检查只需 Node；`check` 另需真实 FFmpeg、ffprobe 及项目自己的制作依赖。
 
 ```sh
 node scripts/production.mjs check --project '/路径/中文 项目' --manifest production.json --report /tmp/production-report.json
@@ -10,7 +10,7 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
 
 ## 清单字段
 
-`check`、`impact`、`evidence`、`sample`、`pack`、`verify-package` 都校验基础清单结构。表中单列结构校验以外的用途。`init` 和 `refs` 的业务输入是 `video.md`，所有命令共用的报告路径保护也会读取清单中的文件引用。
+`check`、`impact`、`evidence`、`pack`、`verify-package` 都校验基础清单结构。表中单列结构校验以外的用途。`init` 和 `refs` 的业务输入是 `video.md`，所有命令共用的报告路径保护也会读取清单中的文件引用。
 
 | 字段 | 读取命令与用途 | 含义与详细说明 |
 | --- | --- | --- |
@@ -20,9 +20,8 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
 | `typecheck` | `check`、`pack`、`verify-package` | TypeScript 配置路径。见[类型检查说明](#清单与制作卡)及[归档成员规则](production-package.md#清单成员)。 |
 | `segments` | `check`、`impact`、`pack`、`verify-package` | 非空口播片段列表，成员字段见下方，示例见[清单与制作卡](#清单与制作卡)。 |
 | `dependencies` | `impact`、`pack`、`verify-package` | 制作依赖及渲染基线。归档命令读取节点路径以核对成员。见[制作依赖与局部重制](production-impact.md)。 |
-| `evidence` | `evidence`、`impact`、`sample`、`pack`、`verify-package` | 项目内审阅记录 JSON 路径。见[制作验收证据](production-evidence.md)。 |
+| `evidence` | `evidence`、`impact`、`pack`、`verify-package` | 项目内审阅记录 JSON 路径。见[制作验收证据](production-evidence.md)。 |
 | `files` | `pack`、`verify-package` | 交付包成员及其摘要、分类。见[归档成员规则](production-package.md#清单成员)。 |
-| `sample` | `sample`、`pack`、`verify-package` | 动态样片、采用方案及确认范围。归档命令读取样片和方案的路径以核对成员。见[样片与采用方案](production-sample.md#样片与采用方案)。 |
 | `segments[].id` | `check`、`impact` | 唯一且稳定的口播片段身份。见[制作卡映射](#清单与制作卡)。 |
 | `segments[].name` | 基础结构校验 | 可选显示名称。见[清单示例](#清单与制作卡)。 |
 | `segments[].card` | `check`、`impact`、`pack`、`verify-package` | 制作卡路径。见[制作卡映射](#清单与制作卡)。 |
@@ -78,6 +77,8 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
 
 开始制作、局部修改或审阅时先读当前工作空间的 `video.md`，缺少时用 `init` 从[模板](templates/video.md)初始化，已有内容始终保留。用 `refs` 核对参考引用。
 
-批量制作前，先展示代表性动态样片并运行 [`sample`](production-sample.md)。修改输入后，通过 [`impact`](production-impact.md) 列出受影响输出；重制后运行 `check` 并核对实际片段及相邻边界，再用 [`evidence`](production-evidence.md) 重新判断对应证据。旧通过不能替代新否决或新内容审阅。
+可直接从指定片段开始，也可批量制作。仅当用户明确要求先看动态样片时，展示相关片段合成预览，在对话中取得确认后继续。确认仅覆盖实际审阅的内容。其他画面、领域判断、发音听审和完整成片终审仍按要求核对。
+
+修改输入后，通过 [`impact`](production-impact.md) 列出受影响输出；重制后运行 `check` 并核对实际片段及相邻边界，再用 [`evidence`](production-evidence.md) 重新判断对应证据。旧通过不能替代新否决或新内容审阅。
 
 局部重制只更新受影响画面，最终继续使用既有 ClapGrid 全片导出。交付包通过 [`pack` 与 `verify-package`](production-package.md) 生成与核对；包完整不代表人工要求已经通过。

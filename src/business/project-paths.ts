@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-export const projectFormatVersion = 3;
+export const projectFormatVersion = 4;
 
 export function ensureProjectGitIgnore(projectDirectory: string) {
   try {
@@ -22,7 +22,7 @@ export function projectPaths(directory: string) {
   const projectDirectory = realpathSync(directory);
   const verify = () => {
     if (realpathSync(projectDirectory) !== projectDirectory) throw new Error('项目根路径已改变，请重新打开。');
-    const directories = ['media', 'exports', 'previews', 'pages', 'styles'];
+    const directories = ['media', 'exports', 'previews', 'pages', 'subtitles'];
     for (const name of [...directories, 'service.json', 'clapgrid.sqlite', 'clapgrid.sqlite-wal', 'clapgrid.sqlite-shm', 'clapgrid.sqlite-journal', 'service.log', 'media-active.json', 'media-owner.sqlite', 'media-owner.sqlite-journal', 'media-owner.sqlite-wal', 'media-owner.sqlite-shm', 'service-owner.sqlite', 'service-owner.sqlite-journal', 'service-owner.sqlite-wal', 'service-owner.sqlite-shm']) {
       const stat = lstatSync(join(projectDirectory, name), { throwIfNoEntry: false });
       if (stat && (stat.isSymbolicLink() || (directories.includes(name) ? !stat.isDirectory() : !stat.isFile() || stat.nlink > 1))) {
@@ -33,13 +33,13 @@ export function projectPaths(directory: string) {
   verify();
   const database = join(projectDirectory, 'clapgrid.sqlite');
   if (existsSync(database)) {
-    // 建库和升级都在启用 WAL 前提交 user_version。只读文件头，避免旧项目产生 WAL/SHM。
+    // 建库在启用 WAL 前提交 user_version。只读文件头，避免旧项目产生 WAL/SHM。
     const fd = openSync(database, constants.O_RDONLY | constants.O_NOFOLLOW);
     const header = Buffer.alloc(64);
     try { readSync(fd, header, 0, header.length, 0); } finally { closeSync(fd); }
     if (header.toString('ascii', 0, 16) !== 'SQLite format 3\0') throw new Error('项目数据库格式无效');
     const version = header.readUInt32BE(60);
-    if (version < 1) throw new Error('项目格式过旧，请新建项目');
+    if (version < projectFormatVersion) throw new Error('项目格式过旧，请新建项目或用原版本打开，原文件已保留');
     if (version > projectFormatVersion) throw new Error('项目格式更新，请升级 ClapGrid');
   }
   return { projectDirectory, database, mediaDirectory: join(projectDirectory, 'media'), verify };
