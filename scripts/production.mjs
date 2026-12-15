@@ -90,7 +90,7 @@ export async function main(argv) {
       exclusiveReport = true;
       throw new Error(`报告无法写入，命令尚未执行 ${requested}：${String(error)}`);
     }
-    if (!['init', 'refs', 'check', 'evidence', 'sample', 'impact', 'pack', 'verify-package'].includes(command)) throw new Error('命令必须是 init、refs、check、evidence、sample、impact、pack 或 verify-package');
+    if (!['init', 'refs', 'check', 'evidence', 'impact', 'pack', 'verify-package'].includes(command)) throw new Error('命令必须是 init、refs、check、evidence、impact、pack 或 verify-package');
     const module = await import(`./production/${command}.mjs`);
     result = await module.default(options);
     if (result.status !== 'passed' && statusOf(result.checks) === 'passed') result.checks.push({ id: 'command-status', status: result.status, message: '命令报告尚未通过' });

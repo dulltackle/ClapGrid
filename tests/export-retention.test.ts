@@ -172,8 +172,8 @@ test('升级前的预览仍从原路径读取，没有任务记录的渲染缓�
   await p.save([fullPage(page, p.duration)]);
   const next = await p.task();
   expect(next).toMatchObject({ state: 'succeeded' });
-  expect(next.renderedCaches?.[p.segmentId]).toHaveLength(1);
-  expect(readdirSync(cache)).toEqual(next.renderedCaches![p.segmentId]);
+  expect(next.renderedCaches?.[p.segmentId]).toHaveLength(2);
+  expect(readdirSync(cache).sort()).toEqual([...next.renderedCaches![p.segmentId]!].sort());
   expect((await queryVisualPreviews(url)).tasks[0]).toMatchObject({ id, output: { path: legacyFile } });
   expect(await (await fetch(url + legacyUrl)).text()).toBe('升级前的预览');
 });

@@ -4,15 +4,15 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-test('导出设置只有编码与帧率，未设置项目风格时不受理导出', async ({ createDirectory, openBusiness }) => {
+test('导出设置只有编码与帧率，新项目可直接提交导出', async ({ createDirectory, openBusiness }) => {
   const directory = createDirectory(join(tmpdir(), 'clapgrid-export-'));
   const business = openBusiness(directory);
   const status = await business.getExportStatus();
   assert.deepEqual(status.settings, { codec: 'libx264', fps: 30 });
   assert.deepEqual(status.output, { width: 1920, height: 1080, aspectRatio: '16:9', container: 'mp4' });
   assert.deepEqual(status.issues, []);
-  assert.throws(() => business.submitExport(), /请设置项目风格/);
-  assert.deepEqual(business.getExportTasks(), { locked: false, tasks: [] });
+  const task = business.submitExport();
+  assert.equal(business.getExportTasks().tasks[0]!.id, task.id);
 });
 
 test('导出设置持有普通修改权保存，拒绝过时快照与无效参数，重开恢复', async ({ createDirectory, openBusiness }) => {

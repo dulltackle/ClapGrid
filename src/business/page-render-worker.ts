@@ -2,10 +2,10 @@ import { chromium, type Browser } from 'playwright-core';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { constants, openSync, fstatSync, closeSync, createReadStream } from 'node:fs';
+import { constants, openSync, readFileSync, fstatSync, closeSync, createReadStream } from 'node:fs';
 import { join } from 'node:path';
 import { pageBrowserExecutable, pageBrowserVersion } from './page-browser.js';
-import { styleStore } from './styles.mjs';
+import { subtitleStore } from './subtitles.js';
 import { mediaProcess } from './media-process.js';
 import { pageCueLimits, pageTexts, trackPageTexts } from './page-diagnostics.js';
 import type { PageWorkerConfig } from './page-worker-input.js';
@@ -53,16 +53,18 @@ process.on('SIGINT', () => { void stop(); });
 // 产品期限固定 120 秒（与 readyTimeoutSeconds 契约一致）；仅测试用此变量缩短 READY 超时用例的真实等待。
 const readyTimeoutMs = Number(process.env.CLAPGRID_TEST_PAGE_READY_TIMEOUT_MS) > 0 ? Number(process.env.CLAPGRID_TEST_PAGE_READY_TIMEOUT_MS) : 120000;
 const page = input.pageId ? pageStore(input.projectDirectory).read(input.pageId) : undefined;
-const style = input.styleId ? styleStore(input.projectDirectory).read(input.styleId) : undefined;
+const subtitles = input.subtitleText === undefined ? undefined
+  : input.subtitle.mode === 'custom' ? subtitleStore(input.projectDirectory).read(input.subtitle.moduleId).files
+  : new Map([['subtitle.js', readFileSync(new URL('./default-subtitle.mjs', import.meta.url))]]);
 const documentPath = page ? `/pages/${input.pageId}/index.html` : '/subtitle-host.html';
 const subtitleHost = Buffer.from(`<!doctype html>
 <meta charset="utf-8">
 <style>html,body{margin:0;background:transparent}canvas{display:block}</style>
 <canvas width="1920" height="1080"></canvas>
 <script type="module">
-  import * as style from '/style/lib/subtitle.js';
-  if (typeof style.drawSubtitle !== 'function') throw new Error('字幕模块必须导出 drawSubtitle(ctx, text, t, duration, words)');
-  const box = style.subtitleRegion;
+  import * as captions from '/subtitle/subtitle.js';
+  if (typeof captions.drawSubtitle !== 'function') throw new Error('字幕模块必须导出 drawSubtitle(ctx, text, t, duration, words)');
+  const box = captions.subtitleRegion;
   if (!box || typeof box !== 'object' || Array.isArray(box) ||
       Object.keys(box).length !== 4 || !['x','y','width','height'].every(key => Number.isFinite(box[key])) ||
       box.x < 0 || box.y < 0 || box.width <= 0 || box.height <= 0 || box.x + box.width > 1920 || box.y + box.height > 1080) {
@@ -72,7 +74,7 @@ const subtitleHost = Buffer.from(`<!doctype html>
   window.subtitleRegion = { x: box.x, y: box.y, width: box.width, height: box.height };
   window.setupSubtitle = (text, duration, words) => {
     window.DUR = duration;
-    window.render = t => { ctx.reset(); return style.drawSubtitle(ctx, text, t, duration, words); };
+    window.render = t => { ctx.reset(); return captions.drawSubtitle(ctx, text, t, duration, words); };
   };
   await document.fonts.ready;
   window.READY = true;
@@ -97,11 +99,11 @@ const server = createServer((request, response) => {
       const stream = createReadStream('', { fd, autoClose: true }); stream.on('error', () => response.destroy()); response.on('close', () => stream.destroy()); stream.pipe(response); return;
     }
     const prefix = `/pages/${input.pageId}/`;
-    const stylePrefix = '/style/';
+    const subtitlePrefix = '/subtitle/';
     const file = !page && path === documentPath ? subtitleHost
       : page && path.startsWith(prefix) ? page.files.get(path.slice(prefix.length) || 'index.html')
-      : style && path.startsWith(stylePrefix) ? style.files.get(path.slice(stylePrefix.length)) : undefined;
-    if (!file) { fail(!style && path.startsWith(stylePrefix) ? `未设置项目风格，无法读取 ${path}` : `页面文件或素材未声明：${path}`); response.writeHead(404).end(); return; }
+      : subtitles && path.startsWith(subtitlePrefix) ? subtitles.get(path.slice(subtitlePrefix.length)) : undefined;
+    if (!file) { fail(`页面文件或素材未声明：${path}`); response.writeHead(404).end(); return; }
     response.writeHead(200, { 'Content-Type': (mime[path.split('.').at(-1)!.toLowerCase()] ?? 'application/octet-stream') + (['html', 'js', 'mjs', 'css', 'json', 'svg'].includes(path.split('.').at(-1)!.toLowerCase()) ? '; charset=utf-8' : '') }); response.end(file);
   } catch (error) { fail((error as Error).message); if (!response.headersSent) response.writeHead(404); response.end(); }
 });

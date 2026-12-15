@@ -1,4 +1,3 @@
-import { selectTestStyle } from './helpers/project-style.js';
 import { test } from './helpers/resource-test.js';
 import { expect } from 'vitest';
 import assert from 'node:assert/strict';
@@ -114,7 +113,6 @@ test('绑定地址下可读取响度标准化后的成片与兼容预览，去�
   assert.equal(speech.tasks[0]!.state, 'succeeded', JSON.stringify(speech));
   const context = await queryVisualContext(url, segment.id);
   await modifyBatch(url, { changes: [{ kind: 'composition', expected: context.segment, plan: { duration: context.duration, layers: [{ assetId: asset.id, role: 'background', from: 0, to: context.duration, start: 0, x: 0, y: 0, width: 1, height: 1, z: 0 }] } }] });
-  await selectTestStyle(url);
   const accepted = await panelClient(url).submitExport();
   await expect.poll(async () => (await queryExports(url)).locked, { timeout: 30000 }).toBe(false);
   const task = (await queryExports(url)).tasks.find(task => task.id === accepted.id);
@@ -183,7 +181,6 @@ for (const owner of ['user', 'codex'] as const) test(`${owner} 编辑期间 HTTP
   assert.equal(after.taskLocked, false);
   await release(); release = undefined;
   await expect.poll(async () => (await queryStatus(service.url)).modification).toBeFalsy();
-  await selectTestStyle(service.url);
   assert.equal((await panelClient(service.url).submitExport()).state, 'accepted');
 });
 
@@ -242,7 +239,6 @@ test('表格与 MCP 共用全片导出任务，立即受理、重复提交、进
   const mcp = openConnection(() => createBusinessMcp(service.url)); const client = openConnection(() => new Client({ name: '导出验收', version: '1' }));
 
   const [a, b] = InMemoryTransport.createLinkedPair(); await mcp.connect(b); await client.connect(a);
-  await selectTestStyle(service.url);
   const response = await fetch(`${service.url}/api/exports/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   assert.equal(response.status, 200);
   const task = await response.json(); assert.equal(task.state, 'accepted');

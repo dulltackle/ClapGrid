@@ -326,11 +326,6 @@ export async function projectFileReferences(options, purpose, input) {
     for (const path of list(segment.transitions === undefined ? [] : segment.transitions)) paths.add(path);
     if (segment.lastFrame) paths.add(segment.lastFrame);
   }
-  const sample = object(manifest.sample === undefined ? {} : manifest.sample);
-  for (const role of ['video', 'plan']) {
-    const reference = object(sample[role] === undefined ? {} : sample[role]);
-    if (reference.path) paths.add(reference.path);
-  }
   const dependencies = object(manifest.dependencies === undefined ? {} : manifest.dependencies);
   for (const value of list(dependencies.nodes === undefined ? [] : dependencies.nodes)) {
     const node = object(value);

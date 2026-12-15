@@ -203,8 +203,6 @@ for (const [field, declarations] of [
   ['assets', { assets: ['新增素材.png'] }],
   ['lastFrame', { lastFrame: '新增素材.png' }],
   ['transitions', { transitions: ['新增素材.png'] }],
-  ['sample-video', { video: { path: '新增素材.png' }, plan: { path: '历史待审.json' } }],
-  ['sample-plan', { video: { path: '审阅.mp4' }, plan: { path: '新增素材.png' } }],
 ] as const) {
   test(`打包必须保留已声明 ${field}，不能以依赖图缺省跳过`, async ({ command, createDirectory }) => {
   const t = { command, createDirectory };
@@ -212,8 +210,7 @@ for (const [field, declarations] of [
     const bytes = Buffer.from('归档成员字节，不声明为有效媒体');
     writeFileSync(join(f.project, '新增素材.png'), bytes);
     f.manifest.files.push({ path: '新增素材.png', sha256: hash(bytes), category: 'production' });
-    if (field.startsWith('sample-')) Object.assign(f.manifest, { sample: declarations });
-    else Object.assign(f.manifest.segments[0]!, declarations);
+    Object.assign(f.manifest.segments[0]!, declarations);
     f.save();
     assert.equal((await run(t, f.project, 'pack')).status, 0);
     const archive = join(f.project, 'delivery.tar.gz');

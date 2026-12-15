@@ -1,4 +1,3 @@
-import { selectTestStyle } from './helpers/project-style.js';
 import { test, type ResourceFixtures } from './helpers/resource-test.js';
 import type { TestContext } from 'vitest';
 import { randomUUID } from 'node:crypto';
@@ -26,7 +25,6 @@ async function finished(business: ReturnType<typeof openBusiness>, id: string): 
 test('先受理再汇总空项目问题，重复请求共享任务且校验期间锁定', async ({ createDirectory, openBusiness }) => {
   const directory = createDirectory(join(tmpdir(), 'clapgrid-export-task-'));
   const business = openBusiness(directory);
-  await selectTestStyle(business);
 
   const task = business.submitExport();
   assert.equal(task.state, 'accepted');
@@ -45,7 +43,6 @@ test('先受理再汇总空项目问题，重复请求共享任务且校验期�
 test('汇总逐片段缺失视频和配音，不自动配音或跳过片段', async ({ createDirectory, openBusiness }) => {
   const directory = createDirectory(join(tmpdir(), 'clapgrid-export-invalid-'));
   const business = openBusiness(directory);
-  await selectTestStyle(business);
 
   const first = business.addSegment('甲').segments[0]!;
   const second = business.addSegment('乙').segments[1]!;
@@ -62,7 +59,6 @@ test('汇总逐片段缺失视频和配音，不自动配音或跳过片段', as
 test('全片预检汇总背景乐缺失和片段问题，任务占用期间不能修改背景乐', async ({ createDirectory, execBytes, openBusiness }) => {
   const directory = createDirectory(join(tmpdir(), 'clapgrid-music-validation-'));
   const business = openBusiness(directory);
-  await selectTestStyle(business);
   business.addSegment('缺少画面与配音');
   const sourcePath = join(directory, 'music.wav');
   await execBytes('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1000:duration=0.2', sourcePath]);
@@ -94,7 +90,6 @@ test('全片预检汇总背景乐缺失和片段问题，任务占用期间不�
 for (const owner of ['user', 'codex'] as const) test(`${owner} 持有修改权时拒绝导出，不创建任务且原编辑可以继续`, async ({ createDirectory, openBusiness }) => {
   const directory = createDirectory(join(tmpdir(), 'clapgrid-export-editing-'));
   const business = openBusiness(directory);
-  await selectTestStyle(business);
 
   const token = business.acquire(owner);
   const before = business.getSnapshot();
@@ -121,7 +116,6 @@ async function ready(t: Pick<Resources, 'createDirectory' | 'execBytes' | 'openB
   const business = t.openBusiness(directory, { key: () => 'test-key', configPath: '.env', fetch: (async () => failSpeech
     ? new Response('失败', { status: 500 })
     : new Response(`data: {"code":0,"data":"${payload}"}\n\ndata: {"code":20000000}\n\n`)) as typeof fetch });
-  await selectTestStyle(business);
   let closing: Promise<void> | undefined;
   const close = () => closing ??= business.close();
 
@@ -366,7 +360,7 @@ test('成功产物已发布但终态保存失败：继续锁定且不可读取�
   } finally { await reopened.close(); }
 });
 
-test('真实全片按项目顺序导出：起点、冻结、留边、风格字幕与 MP4 参数，失败的最新配音不妨碍有效旧配音', { timeout: 60000 }, async ({ createDirectory, execBytes, execText, openBusiness }) => {
+test('真实全片按项目顺序导出：起点、冻结、留边、默认字幕与 MP4 参数，失败的最新配音不妨碍有效旧配音', { timeout: 60000 }, async ({ createDirectory, execBytes, execText, openBusiness }) => {
   const t = { createDirectory, execBytes, execText, openBusiness };
   const { business, first, second, failNextSpeech, waitSpeech, directory, asset } = await ready(t);
   const table = business.connectTable(); business.selectSegments(table, [second.id]);
@@ -400,7 +394,7 @@ test('真实全片按项目顺序导出：起点、冻结、留边、风格字�
   assert.ok(pixel(start, 10, 100).every(value => value < 5), '方形视频等比缩放留边');
   let white = 0;
   for (let y = 850; y < 1070; y++) for (let x = 120; x < 1420; x++) if (pixel(start, x, y).every(value => value > 210)) white++;
-  assert.ok(white > 300, '底部有风格绘制的白色字幕像素');
+  assert.ok(white > 300, '底部有默认绘制的白色字幕像素');
   assert.deepEqual(readdirSync(join(directory, 'exports')), [path.split('/').at(-1)]);
 });
 
@@ -558,7 +552,7 @@ test('再次导出使用新内容和设置，生成唯一文件且保留原成�
   for (let y = 940; y < 1000; y++) {
     for (let x = 120; x < 1780; x++) if (pixel(image, x, y).every(value => value > 220)) whites++;
   }
-  assert.ok(whites > 300, '新成片保留风格绘制的长文案');
+  assert.ok(whites > 300, '新成片保留默认绘制的长文案');
 });
 
 test('配音刚受理及生成时拒绝导出且不创建任务，结束后恢复前置校验', async ({ createDirectory, openBusiness }) => {
@@ -566,7 +560,6 @@ test('配音刚受理及生成时拒绝导出且不创建任务，结束后恢�
   let finish!: (response: Response) => void;
   const business = openBusiness(directory, { configPath: '.env', key: () => 'key', fetch: (async () => new Promise<Response>(resolve => { finish = resolve; })) as typeof fetch });
 
-  await selectTestStyle(business);
   const segment = business.addSegment('配音尚未完成').segments[0]!;
   business.submitSpeech({ requestId: randomUUID(), segmentId: segment.id });
   assert.equal(business.getSpeechStatus().tasks[0]!.state, 'accepted');

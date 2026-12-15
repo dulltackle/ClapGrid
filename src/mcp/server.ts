@@ -6,10 +6,10 @@ import { bindWorkspace } from '../workspace-service.js';
 import { z } from 'zod';
 import { setBackgroundMusicSchema } from '../shared/contracts.js';
 import { prepareEdit } from '../shared/client.js';
-import { checkPageSchema, pageFramesSchema, contactSheetSchema, exportTaskRequestSchema, submitExportSchema, speechBatchSchema, updateExportSettingsSchema, submitSpeechSchema, voiceSchema, importPageSchema, setProjectStyleSchema, importMaterialSchema, importVideoSchema, batchSchema, segmentQuerySchema, scopedOperationSchema } from '../shared/contracts.js';
+import { checkPageSchema, pageFramesSchema, contactSheetSchema, exportTaskRequestSchema, submitExportSchema, speechBatchSchema, updateExportSettingsSchema, submitSpeechSchema, voiceSchema, importPageSchema, importMaterialSchema, importVideoSchema, batchSchema, segmentQuerySchema, scopedOperationSchema } from '../shared/contracts.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { RootsListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
-import { codexClient, contactSheet, importStyle, setProjectStyle, importPage, queryVisualContext, queryVisualPreviews, queryExports, cancelExport, queryExportSettings, localServiceUrl, querySpeech, queryStatus, modifyBatch, querySegments, processSegments } from '../shared/client.js';
+import { codexClient, contactSheet, importSubtitle, importPage, queryVisualContext, queryVisualPreviews, queryExports, cancelExport, queryExportSettings, localServiceUrl, querySpeech, queryStatus, modifyBatch, querySegments, processSegments } from '../shared/client.js';
 
 export function createBusinessMcp(url?: string) {
   const baseUrl = url === undefined ? undefined : localServiceUrl(url);
@@ -93,6 +93,7 @@ export function createBusinessMcp(url?: string) {
       '图层共有 role（background/overlay）、from/to（相对本句起点的秒数）、x/y/width/height（相对 1920×1080 画布的比例）和 z（背景为 0，叠加为正数）。素材图层使用 kind=asset（旧编排可省略）、assetId 和 start（源起点秒）。页面图层使用 kind=page、pageId 和 assetIds，无 start。页面声明的 assetIds 必须是本句素材，并计入本句素材覆盖校验。',
       '背景连续覆盖片段时长，全部本句素材须被使用。透明角色用原生透明 PNG，叠加区间按本句内容确定，不默认均分、贯穿或跨句。普通制作请求须继续生成合成预览，先准备素材时停在归属阶段。',
       'edit 必须提供 text（文案），空字符串清空。',
+      'subtitle 操作携带 {expected,subtitle}，subtitle.mode 为 default、off 或 custom，custom 须附 moduleId。',
       'pause 操作携带 {expected,seconds}，设置 0～5 秒的开口前停顿，最多两位小数。修改后现有编排和片段合成预览待更新，原配音仍有效。任务锁期间拒绝修改。',
       'videos 操作携带完整 expected 和按顺序排列的 videos: [{assetId,start}]，空数组解除全部关联。快照的 video 保存第一份素材，additionalVideos 保存其余素材。旧 video 操作替换全部关联，携带完整 expected、assetId 和 start（秒）；assetId 为 null 解除关联，使用同一 assetId 可只调整起点。两种兼容写入口都确认素材归属并清空旧编排，须继续显式 composition 后才能制作。',
       'paste 按非空行创建片段。reorder 必须提供查询时项目顺序 expectedIds 和全部身份的新顺序 ids。修改或删除必须携带完整 expected 片段快照。同一聊天可自动交接原位文案。根据原文拟稿前先调用 clapgrid_prepare_edit；提交发现文案变化时重新读取并重新拟稿，不能给旧改稿换快照后提交。目标变化或删除逐项跳过。断线后先查询，不自动重试。',
@@ -108,7 +109,7 @@ export function createBusinessMcp(url?: string) {
     }
   });
   server.registerTool('clapgrid_query_segments', {
-    description: '按 all、明确 ids、文案包含条件 query 或表格当前勾选 selected 查询片段。返回项目顺序、稳定身份、文案、开口前停顿 pause（秒）及当前对话面板的勾选。selected 没有选择、关联缺失或已断开返回 unavailable；当前对话多个面板返回 ambiguous。关联不明时请用户明确指定片段，不能猜测其他对话面板；tableId 仍须属于当前对话。不会扩大为全项目。',
+    description: '按 all、明确 ids、文案包含条件 query 或表格当前勾选 selected 查询片段。返回项目顺序、稳定身份、文案、字幕选择 subtitle、开口前停顿 pause（秒）及当前对话面板的勾选。selected 没有选择、关联缺失或已断开返回 unavailable；当前对话多个面板返回 ambiguous。关联不明时请用户明确指定片段，不能猜测其他对话面板；tableId 仍须属于当前对话。不会扩大为全项目。',
     inputSchema: segmentQuerySchema,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (input, extra) => {
@@ -132,7 +133,7 @@ export function createBusinessMcp(url?: string) {
     }
   });
   server.registerTool('clapgrid_process_segments', {
-    description: '按明确范围修改文案或删除片段。edit 必须提供 text，空字符串清空。提交会交接同一聊天的原位草稿；依赖原文的改稿先用 clapgrid_prepare_edit 再拟稿。必须携带 expected 片段快照；提交时固定目标，后续勾选变化不影响操作。空选择/断开拒绝，新增勾选未查询过则拒绝；内容过时逐项跳过。不会自动扩大范围或重试。',
+    description: '按明确范围修改文案、选择字幕或删除片段。subtitle 操作携带 subtitle，mode 为 default、off 或 custom，custom 须附 moduleId。edit 必须提供 text，空字符串清空。提交会交接同一聊天的原位草稿；依赖原文的改稿先用 clapgrid_prepare_edit 再拟稿。必须携带 expected 片段快照；提交时固定目标，后续勾选变化不影响操作。空选择/断开拒绝，新增勾选未查询过则拒绝；内容过时逐项跳过。不会自动扩大范围或重试。',
     inputSchema: scopedOperationSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   }, async (input, extra) => {
@@ -143,22 +144,15 @@ export function createBusinessMcp(url?: string) {
       return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : '修改失败，请查询项目确认结果' }] };
     }
   });
-  server.registerTool('clapgrid_import_style', {
-    description: 'sourceDirectory 指定当前工作空间内的风格绝对目录（STYLE.md、lib/subtitle.js、example/index.html），返回不可变 styleId。STYLE.md 头部可选 summary（非空单行风格简介）、uses（风格用途的单行行内列表，短语内无英文逗号，列表无空项或重复项）和 needs（行内列表，取值仅 image-generation）。格式错误或未知能力拒绝导入。可选海报放在风格根目录 poster.jpg。最多 256 文件、32 MiB，拒绝链接。修改风格后重新导入，再设置为项目风格。',
+  server.registerTool('clapgrid_import_subtitle', {
+    description: '导入工作空间内的绝对目录，包含 subtitle.js 及其本地依赖，返回 subtitle.moduleId。模块导出 subtitleRegion 与 drawSubtitle(ctx,text,t,duration,words)，可供多段复用。最多 256 个文件、32 MiB。',
     inputSchema: importPageSchema,
   }, async (input, extra) => {
-    try { const result = await importStyle(await connection(extra._meta), input.sourceDirectory, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
-    catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
-  });
-  server.registerTool('clapgrid_set_project_style', {
-    description: '按项目状态的 projectStyle.styleId 提交 expected，指定已导入的 styleId 设置项目风格，传 null 清空。未设置时 expected 为 null。遵循项目修改权。',
-    inputSchema: setProjectStyleSchema,
-  }, async (input, extra) => {
-    try { const result = await setProjectStyle(await connection(extra._meta), input, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
+    try { const result = await importSubtitle(await connection(extra._meta), input.sourceDirectory, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_import_page', {
-    description: 'sourceDirectory 指定当前工作空间内包含 index.html 的绝对目录；按内容摘要保存不可变副本，重复内容返回相同 pageId。页面暴露 DUR、render(t)、READY；经 /style/ 使用项目风格。仅能读取自身、项目风格及页面图层 assetIds 声明的本句素材。',
+    description: 'sourceDirectory 指定当前工作空间内包含 index.html 的绝对目录；按内容摘要保存不可变副本，重复内容返回相同 pageId。页面暴露 DUR、render(t)、READY。仅能读取自身文件及页面图层 assetIds 声明的本句素材。',
     inputSchema: importPageSchema,
   }, async (input, extra) => {
     try { const result = await importPage(await connection(extra._meta), input.sourceDirectory, extra.signal); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }
@@ -194,7 +188,7 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_visual_context', {
-    description: '返回页面画布 1920×1080、导出帧率、/assets/<assetId> 原件地址及导入上限；返回项目风格身份、来源、简介和用途；以 /style/lib/ 导入项目风格模块。页面视口按图层尺寸取偶数，render(t) 使用图层局部时间，DUR 等于 to-from。查询指定片段当前文案、素材和已保存编排。duration 是片段时长，等于开口前停顿 pause 加有效配音的精确解码时长 speechDuration，单位为秒。timestamps 返回加上 pause 后的段内字级时间戳，null 表示无时间戳。先完成配音，再据此 duration 提交编排；缺失或待更新的配音会明确拒绝。',
+    description: '返回页面画布 1920×1080、导出帧率、/assets/<assetId> 原件地址及导入上限。页面视口按图层尺寸取偶数，render(t) 使用图层局部时间，DUR 等于 to-from。查询指定片段当前文案、素材和已保存编排。duration 是片段时长，等于开口前停顿 pause 加有效配音的精确解码时长 speechDuration，单位为秒。timestamps 返回加上 pause 后的段内字级时间戳，null 表示无时间戳。先完成配音，再据此 duration 提交编排；缺失或待更新的配音会明确拒绝。',
     inputSchema: z.object({ segmentId: z.uuid() }).strict(),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (input, extra) => {
@@ -209,7 +203,7 @@ export function createBusinessMcp(url?: string) {
     catch (error) { return { isError: true, content: [{ type: 'text', text: (error as Error).message }] }; }
   });
   server.registerTool('clapgrid_visual_previews', {
-    description: '查询片段合成任务、错误、可播放结果和已记录的片段边界（序号、身份、起点、时长，时间单位为秒）。outputStatus 为 cleaned 时，outputMessage 显示「文件已清理」。current 为 false 的旧结果不能当作当前编排；修改文案、开口前停顿、素材、编排、声音或设置后须重新制作。', inputSchema: {},
+    description: '查询片段合成任务、错误、可播放结果和已记录的片段边界（序号、身份、起点、时长，时间单位为秒）。outputStatus 为 cleaned 时，outputMessage 显示「文件已清理」。current 为 false 的旧结果不能当作当前编排；修改文案、开口前停顿、素材、编排、字幕、声音或设置后须重新制作。', inputSchema: {},
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (_input, extra) => {
     try { const result = await queryVisualPreviews(await connection(extra._meta)); return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }; }

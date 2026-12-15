@@ -12,7 +12,6 @@ import { codexClient, panelClient, beginEdit, connectTable, modifyBatch, queryEx
 import { createBusinessMcp } from '../src/mcp/server.js';
 import { defaultVoice, type Segment, type SegmentQueryResult, type SpeechBatchResult } from '../src/shared/contracts.js';
 import { holdRequest, holdResponse } from './helpers/response-gate.js';
-import { selectTestStyle } from './helpers/project-style.js';
 
 type BoundProject = { url: string; directory: string; threadId: string; otherThreadId: string; invalidateBinding: () => Promise<void> };
 type CallTool = (name: string, args?: Record<string, unknown>, options?: { threadId?: string; signal?: AbortSignal }) => ReturnType<Client['callTool']>;
@@ -572,7 +571,6 @@ test('导出在交接后核对配音待更新，配音有效后从编辑器正�
   const initial = (await queryStatus(url)).snapshot.segments[0]!;
   const { asset } = await codexClient(url).importVideo(mediaFiles.video);
   await modifyBatch(url, { changes: [{ kind: 'video', expected: initial, assetId: asset.id, start: 1 }] });
-  await selectTestStyle(url);
   await panelClient(url).submitSpeech({ requestId: randomUUID(), segmentId: initial.id });
   await expect.poll(async () => (await querySpeech(url)).locked).toBe(false);
   await page.goto(url);

@@ -13,7 +13,5 @@ export function previewInput(snapshot: Snapshot, segmentId: string, speech: Spee
 }
 
 export function previewIdentity(snapshot: Snapshot, segment: Segment | undefined, voice: Voice, taskId?: string) {
-  // 格式 2 未记录停顿。保留零停顿预览的原输入标识。
-  const { pause, ...visualInput } = segment ?? {};
-  return JSON.stringify([pause ? segment : segment && visualInput, snapshot.projectStyle?.styleId ?? null, snapshot.exportSettings, voice, taskId]);
+  return JSON.stringify([segment, snapshot.exportSettings, voice, taskId]);
 }

@@ -1,4 +1,3 @@
-import { selectTestStyle } from './helpers/project-style.js';
 import { test } from './helpers/resource-test.js';
 import { expect } from 'vitest';
 import { join } from 'node:path';
@@ -82,7 +81,6 @@ test('MCP 保存编排并真实合成透明叠加，查询过期状态及重开�
   const saved = await client.callTool({ name: 'clapgrid_modify', arguments: { changes: [{ kind: 'composition', expected: segment, plan }] } });
   expect(saved.isError).not.toBe(true);
   expect((saved.structuredContent as any).summary.applied).toBe(1);
-  await selectTestStyle(service.url);
   await post('/api/codex/export-settings', { expected: (await queryStatus(service.url)).snapshot.exportSettings, settings: { codec: 'libx264', fps: 25 } });
   const submitted = await client.callTool({ name: 'clapgrid_preview_segment', arguments: { segmentId: segment.id } });
   expect(submitted.isError).not.toBe(true);

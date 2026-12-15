@@ -287,3 +287,19 @@ test('外部改回声音设置后等待新的预览确认', async ({ page, proje
   } finally { old.release(); }
   await expect(preview).toBeEnabled();
 });
+
+test('单独关闭一句字幕只让本句预览待更新，两句配音仍有效', async ({ page, project, mediaFiles }) => {
+  const ids = await project.seed(['保留字幕', '关闭字幕']);
+  for (const id of ids) await preparePreview(project, mediaFiles.video, id);
+  await page.goto(project.url);
+  const first = page.getByRole('button', { name: /^片段 1 的片段合成预览/ });
+  const second = page.getByRole('button', { name: /^片段 2 的片段合成预览/ });
+  await expect(first).toBeEnabled();
+  await expect(second).toBeEnabled();
+  await project.modify({ changes: [{ kind: 'subtitle', expected: (await project.status()).snapshot.segments[1]!, subtitle: { mode: 'off' } }] });
+  await expect(second).toHaveAccessibleName(/待更新/);
+  await expect(second).toBeDisabled();
+  await expect(first).toHaveAccessibleName(/已就绪/);
+  await expect(first).toBeEnabled();
+  expect((await querySpeech(project.url)).audio.map(audio => audio.valid)).toEqual([true, true]);
+});

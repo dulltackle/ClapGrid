@@ -1,5 +1,4 @@
 import { dependencyView } from './helpers/temporary-repository.js';
-import { selectTestStyle } from './helpers/project-style.js';
 import { test } from './helpers/resource-test.js';
 import { exportState } from './helpers/export-state.js';
 import { vi, expect } from 'vitest';
@@ -7,7 +6,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -26,7 +25,6 @@ test('真实媒体导出跨客户端重开，服务崩溃后先停止旧媒体�
   const payload = readFileSync(audio).toString('base64');
   const business = openBusiness(directory, { key: () => 'test', configPath: 'test', fetch: (async () => new Response(`data: {"code":0,"data":"${payload}"}\n\ndata: {"code":20000000}\n\n`)) as typeof fetch });
   try {
-    await selectTestStyle(business);
     const token = business.acquire('codex');
     const segment = business.addSegment('崩溃恢复验证', token).segments[0]!;
     const asset = await business.importVideo(token, { sourcePath: video });
@@ -47,6 +45,7 @@ test('真实媒体导出跨客户端重开，服务崩溃后先停止旧媒体�
   await build({ entryPoints: ['src/runtime.ts', 'src/service/main.ts', 'src/business/media-worker.ts', 'src/business/page-render-worker.ts', 'src/mcp/main.ts'], outbase: 'src', outdir: dist,
     bundle: true, platform: 'node', format: 'esm', target: 'node22', external: ['vite', 'playwright-core'],
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
+  copyFileSync('src/business/default-subtitle.mjs', join(dist, 'business/default-subtitle.mjs'));
   const thread = randomUUID(); const otherThread = randomUUID(); const hostState = join(root, 'host.json');
   const setWorkspace = (current: string) => writeFileSync(hostState, JSON.stringify({ [thread]: current, [otherThread]: workspace }));
   setWorkspace(workspace);

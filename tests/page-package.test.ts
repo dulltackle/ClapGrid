@@ -7,30 +7,23 @@ import { createServer } from 'node:net';
 import { dependencyView } from './helpers/temporary-repository.js';
 import { fullPage, pageProject } from './helpers/page-project.js';
 
-test('正式插件包包含全部内置风格并通过服务入口生成风格页面片段预览', async ({ createDirectory, execBytes, execCommand, startService, command }) => {
+test('正式插件包不含风格库，通过服务生成自带依赖的页面与默认字幕预览', async ({ createDirectory, execBytes, execCommand, startService, command }) => {
   const repo = resolve('.');
   const build = createDirectory(join(tmpdir(), 'clapgrid-page-package-'));
   for (const name of ['src', 'plugins', 'package.json', 'package-lock.json']) {
     cpSync(join(repo, name), join(build, name), { recursive: true });
   }
-  cpSync(join(repo, 'tests/fixtures/style'), join(build, 'plugins/clapgrid/styles/test-color'), { recursive: true });
   dependencyView(build, join(repo, 'node_modules'));
   mkdirSync(join(build, 'dist/panel'), { recursive: true });
   writeFileSync(join(build, 'dist/panel/index.html'), 'panel');
   await execCommand(process.execPath, [join(repo, 'scripts/build-plugin.mjs')], { cwd: build });
   const p = await pageProject({ createDirectory, execBytes, startService });
-  const builtStyles = join(build, 'dist/plugin/clapgrid/styles');
-  const packagedFiles = readdirSync(join(build, 'dist/plugin/clapgrid'), { recursive: true, encoding: 'utf8' });
-  expect(packagedFiles.filter(file => /(?:iso-infographic|warm-science)\.mp4$/.test(file))).toEqual([]);
-  const sourceStyles = join(build, 'plugins/clapgrid/styles');
-  for (const file of readdirSync(sourceStyles, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())) {
-    const path = join(file.parentPath, file.name).slice(sourceStyles.length + 1);
-    expect(readFileSync(join(builtStyles, path))).toEqual(readFileSync(join(sourceStyles, path)));
-  }
-  const sourceDirectory = join(p.root, 'packaged-style'); cpSync(join(builtStyles, 'test-color'), sourceDirectory, { recursive: true });
-  await p.setStyle(sourceDirectory);
+  const plugin = join(build, 'dist/plugin/clapgrid');
+  expect(readdirSync(plugin)).not.toContain('styles');
+  expect(readFileSync(join(plugin, 'skills/open-clapgrid/SKILL.md'), 'utf8')).not.toMatch(/clapgrid_import_style|clapgrid_set_project_style|batchAllowed/);
   const pageDirectory = join(p.root, 'page'); mkdirSync(pageDirectory);
-  writeFileSync(join(pageDirectory, 'index.html'), `<script type="module">import {color} from '/style/lib/color.js';window.DUR=${p.duration};window.render=t=>{document.body.style.background=color(0.7)};window.READY=true</script>`);
+  writeFileSync(join(pageDirectory, 'color.js'), "export const color='lime'");
+  writeFileSync(join(pageDirectory, 'index.html'), `<script type="module">import {color} from './color.js';window.DUR=${p.duration};window.render=t=>{document.body.style.background=color};window.READY=true</script>`);
   const pageId = (await p.post('/api/codex/import-page', { sourceDirectory: pageDirectory })).page.pageId;
   await p.save([fullPage(pageId, p.duration)]);
   await p.service.close();

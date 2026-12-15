@@ -3,7 +3,7 @@ import { projectRoutes, type ProjectOperation } from '../shared/project-routes.j
 import {
   addSegmentSchema, batchSchema, editSegmentSchema, importMaterialSchema, importPageSchema,
   importVideoSchema, renameMaterialSchema, scopedOperationSchema, setBackgroundMusicSchema,
-  setProjectStyleSchema, updateExportSettingsSchema,
+  updateExportSettingsSchema,
 } from '../shared/contracts.js';
 
 type Rule = { handoff: 'codex' | 'never'; edit?: z.ZodType };
@@ -26,8 +26,7 @@ const rules: Record<ProjectOperation, Rule> = {
   modifyBatch: { handoff: 'codex', edit: batchSchema },
   processSegments: { handoff: 'codex', edit: scopedOperationSchema },
   prepareEdit: { handoff: 'codex' },
-  setProjectStyle: { handoff: 'codex', edit: setProjectStyleSchema },
-  importStyle: { handoff: 'codex', edit: importPageSchema },
+  importSubtitle: { handoff: 'codex', edit: importPageSchema },
   importPage: { handoff: 'codex', edit: importPageSchema },
   querySegments: { handoff: 'never' },
   contactSheet: { handoff: 'never' },

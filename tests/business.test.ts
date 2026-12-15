@@ -122,21 +122,20 @@ test('共享业务层初始化 SQLite，重开后保留项目标识与创建时�
   assert.equal(initial.storage.mediaDirectory, join(directory, 'media'));
 });
 
-test('打开格式 2 的项目时原地升级，旧片段的开口前停顿为零', ({ createDirectory, openBusiness }) => {
+for (const version of [1, 2, 3]) test(`拒开格式 ${version}，保留原数据库`, ({ createDirectory, openBusiness }) => {
   const directory = createDirectory(join(tmpdir(), 'clapgrid-pause-migration-'));
   const database = join(directory, 'clapgrid.sqlite');
   const id = randomUUID();
   const legacy = new DatabaseSync(database);
   try {
-    legacy.exec(`PRAGMA user_version = 2; PRAGMA journal_mode = WAL;
+    legacy.exec(`PRAGMA user_version = ${version}; PRAGMA journal_mode = WAL;
       CREATE TABLE segments (id TEXT PRIMARY KEY, position INTEGER NOT NULL UNIQUE, text TEXT NOT NULL)`);
     legacy.prepare('INSERT INTO segments VALUES (?, ?, ?)').run(id, 1, '原有片段');
   } finally { legacy.close(); }
 
-  const business = openBusiness(directory);
-  assert.deepEqual(business.getSnapshot().segments, [{ id, order: 1, text: '原有片段', video: null, pause: 0 }]);
-  assert.equal(readFileSync(database).readUInt32BE(60), 3);
-  assert.equal(business.addSegment('新片段').segments[1]?.pause, 0);
+  const original = readFileSync(database);
+  assert.throws(() => openBusiness(directory), /项目格式过旧.*原版本/);
+  assert.deepEqual(readFileSync(database), original);
 });
 
 test('新增与编辑口播片段后重开，稳定身份、文案和项目顺序保留', async ({ createDirectory, openBusiness }) => {

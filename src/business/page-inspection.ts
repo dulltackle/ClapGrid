@@ -1,12 +1,12 @@
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExportSettings, PageFrames, SpeechTimestamp } from '../shared/contracts.js';
+import type { ExportSettings, Subtitle, PageFrames, SpeechTimestamp } from '../shared/contracts.js';
 import { samplingTimes } from './frame-sampling.js';
 import { pageGeometry, pageOutputTransform, runPageWorker, type PageLayer, type PageWorkerInput } from './page-worker-input.js';
 import { checkPageCues, type PixelBox } from './page-diagnostics.js';
 
 export async function inspectPages(input: {
-  projectDirectory: string; segmentId: string; styleId?: string; settings: ExportSettings;
+  projectDirectory: string; segmentId: string; subtitle: Subtitle; settings: ExportSettings;
   text: string; timestamps?: SpeechTimestamp[]; speechIssue?: string;
   layers: { layer: PageLayer; layerIndex: number }[];
   asset: (id: string) => { path: string; mime: string }; sampling?: PageFrames['sampling']; signal: AbortSignal;
@@ -23,7 +23,7 @@ export async function inspectPages(input: {
   const directory = await mkdtemp(join(cache, 'run-'));
   let keepFrames = false;
   const run = (layer: PageLayer, output: string, diagnostic: NonNullable<PageWorkerInput['diagnostic']>, index: number) =>
-    runPageWorker({ projectDirectory: input.projectDirectory, styleId: input.styleId, pageId: layer.pageId, assets: Object.fromEntries(layer.assetIds.map(id => [id, input.asset(id)])),
+    runPageWorker({ projectDirectory: input.projectDirectory, pageId: layer.pageId, assets: Object.fromEntries(layer.assetIds.map(id => [id, input.asset(id)])),
       ...pageGeometry(layer), duration: layer.to - layer.from, fps: settings.fps, transparent: layer.role === 'overlay', output, diagnostic },
     join(directory, `input-${index}.json`), signal);
   try {
@@ -38,10 +38,10 @@ export async function inspectPages(input: {
         frames: times.map((time, index) => ({ time, path: join(output, `frame-${index}.png`) })) };
     }
     let box: PixelBox | undefined;
-    if (input.styleId) {
+    if (input.subtitle.mode !== 'off') {
       const output = join(directory, 'subtitle-region.json');
       await runPageWorker({
-        projectDirectory: input.projectDirectory, styleId: input.styleId, subtitleText: '', assets: {},
+        projectDirectory: input.projectDirectory, subtitle: input.subtitle, subtitleText: '', assets: {},
         width: 1920, height: 1080, duration: 1, fps: settings.fps, transparent: true, output, diagnostic: { kind: 'subtitle-region' },
       }, join(directory, 'subtitle-input.json'), signal);
       box = JSON.parse(await readFile(output, 'utf8'));
@@ -55,7 +55,7 @@ export async function inspectPages(input: {
         cueAlignment: checkPageCues(report.cues, layer, input),
       });
     }
-    return { segmentId: input.segmentId, subtitle: box ? { status: 'checked', box } : { status: 'not-checked', reason: '未设置项目风格' }, layers: results };
+    return { segmentId: input.segmentId, subtitle: box ? { status: 'checked', box } : { status: 'off' }, layers: results };
   } finally {
     if (!keepFrames) await rm(directory, { recursive: true, force: true });
   }

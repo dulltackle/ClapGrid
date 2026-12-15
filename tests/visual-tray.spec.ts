@@ -106,8 +106,8 @@ test('窄侧栏从行末播放片段合成预览，断线或待更新时保留�
   await expect(preview).toBeDisabled();
   await panelClient(project.url).previewSegment(id!);
   await expect.poll(async () => (await queryVisualPreviews(project.url)).tasks[0]?.state, { timeout: 30000 }).toBe('succeeded');
-  await expect(preview).toHaveAccessibleName(/已就绪，未设置项目风格，预览不含字幕/);
-  await expect(preview).toHaveAttribute('title', /已就绪，未设置项目风格，预览不含字幕/);
+  await expect(preview).toHaveAccessibleName(/已就绪/);
+  await expect(preview).toHaveAttribute('title', /已就绪/);
   for (const width of [280, 360, 420, 601, 1280]) {
     await page.setViewportSize({ width, height: 540 });
     await expect(preview).toBeInViewport({ ratio: 1 });

@@ -43,24 +43,19 @@ npm run start -- --project /绝对路径/验证项目
 
 ## 项目目录与安全边界
 
-正式插件将项目保存在工作空间的 `clapgrid/`。`clapgrid.sqlite` 保存项目和任务记录，素材、页面、风格及成片分别存放在 `media/`、`pages/`、`styles/` 和 `exports/`；后台启动日志位于 `service.log`。
+项目格式为 4。旧格式项目请用原版本打开，新版拒绝打开并保留原件。
 
-`clapgrid/` 是放在版本库之外的项目数据目录。ClapGrid 打开项目时会补齐缺失的 `clapgrid/.gitignore`，让 Git 忽略其中尚未跟踪的项目数据。已有的忽略规则或 Git 跟踪记录仍然有效。工作空间中的文案、制作卡、页面源目录、风格源目录和制作清单等源文件仍由你用 Git 管理。备份项目时，请复制整个 `clapgrid/` 目录。
+正式插件将项目保存在工作空间的 `clapgrid/`。`clapgrid.sqlite` 保存项目和任务记录，素材、页面、自定义字幕模块及成片分别存放在 `media/`、`pages/`、`subtitles/` 和 `exports/`；后台启动日志位于 `service.log`。
+
+`clapgrid/` 是放在版本库之外的项目数据目录。ClapGrid 打开项目时会补齐缺失的 `clapgrid/.gitignore`，让 Git 忽略其中尚未跟踪的项目数据。已有的忽略规则或 Git 跟踪记录仍然有效。工作空间中的文案、制作卡、页面源目录、字幕模块源目录和制作清单等源文件仍由你用 Git 管理。备份项目时，请复制整个 `clapgrid/` 目录。
 
 服务仅监听 `127.0.0.1` 并核对 Host 和 Origin，同机进程仍可访问。预览通过已登记的素材身份提供，导入使用用户指定的来源，运行配置与密钥存放在项目外。文件访问规则见[本地文件与素材](docs/product-contract.md#本地文件与素材)。
 
 ## 画面素材与编排
 
-在表格中打开本句的素材托盘，可导入素材或从项目选取。通过对话请 Codex 编排画面，再审阅片段合成预览。表格操作见[审阅与决策台](docs/ui-components.md#审阅与决策台)，制作流程见[画面编排制作约定](plugins/clapgrid/skills/open-clapgrid/references/composition.md)，风格编写见[内置风格](plugins/clapgrid/styles/README.md)。
+在表格中打开本句的素材托盘，可导入素材或从项目选取。通过对话请 Codex 编排画面，再审阅片段合成预览。表格操作见[审阅与决策台](docs/ui-components.md#审阅与决策台)，制作流程见[画面编排制作约定](plugins/clapgrid/skills/open-clapgrid/references/composition.md)。
 
-## 内置风格示例
-
-示例由 ClapGrid 片段合成预览生成，保留实际字幕层，播放时为静音。
-
-| 风格 | 画面 | 示例片 |
-| --- | --- | --- |
-| [等距信息图](plugins/clapgrid/styles/iso-infographic/STYLE.md) | 止回阀从定位、纵剖到开启通路 | [12 秒 MP4](docs/style-examples/iso-infographic.mp4?raw=1) |
-| [暖浅底科普风](plugins/clapgrid/styles/warm-science/STYLE.md) | 摆锤单主体、摆长对照、三组种子的数量与比例 | [18 秒 MP4](docs/style-examples/warm-science.mp4?raw=1) |
+每段都可以有自己的画面设计。同一画面可以用多个页面图层叠加，也可以在一页内混合绘制。字幕默认开启。通过对话可为单段、勾选范围或全片关闭字幕、使用自定义模块或恢复默认。
 
 ## 本机插件更新
 
@@ -78,7 +73,7 @@ npm run plugin:build
 | 用途 | 工具名（参数以 [`src/mcp/server.ts`](src/mcp/server.ts) 为准） |
 | --- | --- |
 | 项目与片段 | `clapgrid_status`、`clapgrid_query_segments`、`clapgrid_modify`、`clapgrid_process_segments` |
-| 画面 | `clapgrid_import_material`、`clapgrid_import_video`、`clapgrid_visual_context`、`clapgrid_import_page`、`clapgrid_check_page`、`clapgrid_page_frames`、`clapgrid_contact_sheet`、`clapgrid_import_style`、`clapgrid_set_project_style`、`clapgrid_preview_segment`、`clapgrid_visual_previews` |
+| 画面 | `clapgrid_import_material`、`clapgrid_import_video`、`clapgrid_visual_context`、`clapgrid_import_page`、`clapgrid_check_page`、`clapgrid_page_frames`、`clapgrid_contact_sheet`、`clapgrid_import_subtitle`、`clapgrid_preview_segment`、`clapgrid_visual_previews` |
 | 配音 | `clapgrid_set_voice`、`clapgrid_submit_speech`、`clapgrid_submit_speech_batch`、`clapgrid_speech_status` |
 | 导出 | `clapgrid_export_settings`、`clapgrid_set_export_settings`、`clapgrid_submit_export`、`clapgrid_export_status`、`clapgrid_cancel_export` |
 | 打开与诊断 | `clapgrid_prepare_panel`、`clapgrid_host_context` |

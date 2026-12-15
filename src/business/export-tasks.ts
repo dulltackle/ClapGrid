@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { ContactSheetRequest, ExportTask, ExportTasksStatus, ExportStatus, Segment, Snapshot, SpeechStatus, SpeechTimestamp, Voice } from '../shared/contracts.js';
 import { validateImage, validateVideo } from './video-media.js';
 import { ExportFileCleanedError, exportFiles, latestSuccessfulPreviews } from './export-files.js';
-import { collectRenderedLayers, discardRenderedLayers } from './page-render-cache.js';
+import { collectRenderedLayers, defaultSubtitleHash, discardRenderedLayers } from './page-render-cache.js';
 import { blackIntervalWarnings, exportLoudnessWarning, isSilentExportAudio } from './export-checks.js';
 import { createContactSheet } from './contact-sheet.js';
 import { assembleExport, prepareExportAudio, renderExportSegment, renderExportPreview, type RenderSegment } from './export-render.js';
@@ -65,6 +65,9 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
     const { voice, taskIds } = inputs.previewSpeech(snapshot.segments);
     return (id: string) => previewIdentity(snapshot, segments.get(id), voice, taskIds.get(id));
   }
+  function matchesPreview(preview: NonNullable<ExportTask['preview']>, input: string) {
+    return preview.input === input && (preview.defaultSubtitleHash === undefined || preview.defaultSubtitleHash === defaultSubtitleHash());
+  }
   const getLatestPreviews = () => latestSuccessfulPreviews(tasks());
   function previewCleaned(task: ExportTask, latest = getLatestPreviews) {
     return task.preview && files.previewMissing(task) && latest().get(task.preview.segmentId) !== task.id;
@@ -121,7 +124,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
           return { ...task, current: false, outputStatus: 'cleaned' as const, outputMessage: exportFileCleanedMessage };
         }
         inputFor ??= previewListInputs();
-        return { ...task, current: task.preview!.input === inputFor(task.preview!.segmentId) };
+        return { ...task, current: matchesPreview(task.preview!, inputFor(task.preview!.segmentId)) };
       }) };
     },
     submitPreview(segmentId: string) { return api.submitExport(segmentId); },
@@ -130,14 +133,14 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       if (active) { if (active.preview?.segmentId !== previewSegmentId) throw new Error('已有制作任务进行中'); return structuredClone(active); }
       inputs.access.assertAllowed('export');
       const snapshot = inputs.snapshot();
-      if (!previewSegmentId && !snapshot.projectStyle) throw new Error('请设置项目风格后再导出');
       if (previewSegmentId) {
         if (!snapshot.segments.some(segment => segment.id === previewSegmentId)) throw new Error('口播片段不存在');
         snapshot.segments = snapshot.segments.filter(segment => segment.id === previewSegmentId);
       }
       const speech = inputs.speech();
       const task: ExportTask = { id: randomUUID(), createdAt: new Date().toISOString(), state: 'accepted', message: '已受理，尚未完成', completed: 0, total: snapshot.segments.length,
-        issues: [], warnings: [], ...(previewSegmentId ? { preview: { segmentId: previewSegmentId, storage: 'previews', input: previewInput(previewSegmentId), ...(!snapshot.projectStyle && { subtitleIssue: '未设置项目风格，预览不含字幕' }) } } : {}) };
+        issues: [], warnings: [], ...(previewSegmentId ? { preview: { segmentId: previewSegmentId, storage: 'previews', input: previewInput(previewSegmentId),
+          ...(snapshot.segments[0]!.subtitle.mode === 'default' && { defaultSubtitleHash: defaultSubtitleHash() }) } } : {}) };
       const release = inputs.access.beginTask('export');
       try { save(task); } catch (error) { release(); throw error; }
       active = task;
@@ -202,7 +205,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
                 }
                 if (visualInputs.length === references.length && (visualInputs.length || plan?.layers.some(layer => layer.kind === 'page'))) {
                   if (plan && !durationsMatch(plan.duration, duration)) task.issues.push({ ...location, field: 'video', message: `编排时长 ${plan.duration} 秒与片段时长 ${duration} 秒不一致，请更新编排` });
-                  render.push({ segment, videos: visualInputs, plan, projectDirectory: snapshot.project.directory, styleId: snapshot.projectStyle?.styleId, assetMimes: Object.fromEntries(snapshot.assets.map(asset => [asset.id, asset.mime ?? (asset.kind === 'image' ? 'image/png' : 'video/mp4')])), audio, duration: Number(duration.toFixed(6)), speechDuration, timestamps });
+                  render.push({ segment, videos: visualInputs, plan, projectDirectory: snapshot.project.directory, assetMimes: Object.fromEntries(snapshot.assets.map(asset => [asset.id, asset.mime ?? (asset.kind === 'image' ? 'image/png' : 'video/mp4')])), audio, duration: Number(duration.toFixed(6)), speechDuration, timestamps });
                   if (visualInputs.some(video => video.duration - video.start < (plan ? Math.max(0, ...plan.layers.filter(layer => layer.kind !== 'page' && layer.assetId === video.assetId).map(layer => layer.to - layer.from + (layer.kind === 'page' ? 0 : layer.start))) : duration))) task.warnings.push({ ...location, field: 'video', message: '视频剩余时长不足，末帧将冻结补足片段时长' });
                 }
               } catch (error) { task.issues.push({ ...location, field: 'speech', message: `配音不可读或不可解码：${(error as Error).message}` }); }
@@ -252,7 +255,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
         await outputFiles.finish(output => {
           if (signal.aborted) { task.state = closed ? 'interrupted' : 'cancelled'; task.message = closed ? '导出已中断，本次文件已清理；不会自动重试' : '导出已取消，本次文件已清理'; }
           else if (output) {
-            task.state = 'succeeded'; task.message = task.preview ? task.preview.subtitleIssue ?? '合成成功' : '导出成功';
+            task.state = 'succeeded'; task.message = task.preview ? '合成成功' : '导出成功';
             task.output = output;
             task.segmentBoundaries = assembled?.segmentBoundaries;
             task.renderedCaches = Object.fromEntries(renderedCaches);
@@ -293,7 +296,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       const checkCurrent = () => {
         inputs.verify();
         assertPreviewRetained(task);
-        if (task.preview && task.preview.input !== previewInput(task.preview.segmentId)) throw new Error('片段合成预览已过期，请重新制作预览后再抽帧');
+        if (task.preview && !matchesPreview(task.preview, previewInput(task.preview.segmentId))) throw new Error('片段合成预览已过期，请重新制作预览后再抽帧');
       };
       checkCurrent();
       let source: string;
