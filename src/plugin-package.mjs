@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -16,11 +17,16 @@ export async function pluginFingerprint(directory, { raw = false, partition = 'p
     for (const entry of entries) {
       const path = relative ? `${relative}/${entry.name}` : entry.name;
       if (!raw && path === 'build-identity.json') continue;
-      if (entry.isDirectory()) { await walk(path); continue; }
+      if (entry.isDirectory()) {
+        if (raw) hash.update(`dir:${Buffer.byteLength(path)}:${path}`);
+        await walk(path);
+        continue;
+      }
       if (partition === 'panel' && !path.startsWith('dist/panel/')) continue;
       if (partition === 'runtime' && path.startsWith('dist/panel/')) continue;
       if (!entry.isFile()) throw new Error('插件包包含非普通文件');
-      let bytes = await readFile(join(directory, path));
+      // 更新命令独占执行原始备份核验，避免逐文件往返线程池。服务读包仍异步，允许并发取消。
+      let bytes = raw ? readFileSync(join(directory, path)) : await readFile(join(directory, path));
       if (!raw && identityEntries.includes(path) && bytes.subarray(0, prefix.length).toString() === prefix) {
         const end = bytes.indexOf(10);
         if (end === -1) throw new Error('身份注入行无效');

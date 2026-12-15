@@ -3,7 +3,7 @@ import { projectModification } from './project-modification.js';
 import { editHandoff, type InlineEdit, type PanelHandoffConnection } from './edit-handoff.js';
 import { handoffResultSchema, textHashSchema } from '../shared/edit-handoff.js';
 import { SERVICE_CLEANUP_MS, beforeServiceDeadline, ServiceCleanupError } from '../service-cleanup.js';
-import { loadPanelRelease, panelDocument, type PanelRelease } from './panel-releases.js';
+import { panelReleases, panelDocument } from './panel-releases.js';
 import { buildIdentity } from '../build-identity.js';
 import { readHostWorkspace } from '../host-workspace.js';
 import { workspaceProject } from '../workspace-service.js';
@@ -125,12 +125,10 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
       }
       if (!files.has('/index.html')) throw new Error('面板构建缺失，请先运行 npm run build。');
     }
-    let activePanelIdentity = buildIdentity;
-    const releases = new Map<string, PanelRelease>();
-    if (buildIdentity.state === 'known' && buildIdentity.panelFingerprint) releases.set(buildIdentity.panelFingerprint.slice(7), { identity: buildIdentity, files: new Map(files) });
+    const panels = panelReleases(files, instanceId, business.getSnapshot().project);
     const panelActivity = new Map<string, { busy: boolean; at: number }>();
     const status = (): ServiceStatus => ({
-      application: 'clapgrid', apiVersion: 1, instanceId, pid: process.pid, buildIdentity, activePanelIdentity, idleStopSupported: true,
+      application: 'clapgrid', apiVersion: 1, instanceId, pid: process.pid, buildIdentity, ...panels.status(), idleStopSupported: true,
       startedAt, snapshot: business.getSnapshot(), ...business.getActivity(),
     });
     const tableSessions = new Map<string, PanelHandoffConnection & { close: () => void }>();
@@ -235,7 +233,7 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
       };
       if (path === '/api/identity' && request.method === 'GET') {
         json({ application: 'clapgrid', workspace, projectDirectory: business.getSnapshot().project.directory,
-          projectId: business.getSnapshot().project.id, instanceId, buildIdentity, activePanelIdentity }); return;
+          projectId: business.getSnapshot().project.id, instanceId, buildIdentity, ...panels.status() }); return;
       }
       if (path === '/api/binding') {
         if (!workspace || request.method !== 'POST') { reject(409, '此服务不支持工作空间绑定。'); return; }
@@ -268,21 +266,11 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
             panelActivity.set(value.tableId, { busy: value.busy, at: Date.now() });
             json({ accepted: true }); return;
           }
-          const value = z.object({ packageDirectory: z.string().optional(), rollbackFingerprint: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(), instanceId: z.uuid(), expectedPanelFingerprint: z.string() }).strict().refine(value => !!value.packageDirectory !== !!value.rollbackFingerprint).parse(input);
-          if (value.instanceId !== instanceId || activePanelIdentity.state !== 'known' || activePanelIdentity.panelFingerprint !== value.expectedPanelFingerprint) throw new Error('面板代次或服务实例已改变');
-          const next = value.packageDirectory ? await loadPanelRelease(value.packageDirectory, business.getSnapshot().project.directory) : releases.get(value.rollbackFingerprint!.slice(7));
-          if (!next) throw new Error('回滚面板代次不存在');
-          await verifyBinding();
-          const busy = () => business.getActivity().taskLocked || !!business.getActivity().modification || [...tableSessions.keys()].some(id => {
+          const busy = () => stopping || business.getActivity().taskLocked || !!business.getActivity().modification || [...tableSessions.keys()].some(id => {
             const activity = panelActivity.get(id); return !activity || activity.busy || Date.now() - activity.at > 6000;
           });
-          if (busy()) { json({ outcome: 'pending', reason: '项目有任务、编辑、播放或面板状态尚未确认', activePanelIdentity }); return; }
-          if (activePanelIdentity.state !== 'known' || activePanelIdentity.panelFingerprint !== value.expectedPanelFingerprint) throw new Error('面板代次已改变');
-          if (next.identity.state !== 'known' || !next.identity.panelFingerprint) throw new Error('面板身份无效');
-          releases.set(next.identity.panelFingerprint.slice(7), next);
-          files.clear(); for (const [path, bytes] of next.files) files.set(path, bytes);
-          activePanelIdentity = next.identity;
-          json({ outcome: 'applied', activePanelIdentity, instanceId }); return;
+          json(await panels.update(input, bindingPrefix, verifyBinding, busy));
+          return;
         } catch (error) { if (!response.destroyed) reject(409, error instanceof Error ? error.message : '面板更新未确认'); }
         finally { clearTimeout(timeout); }
         return;
@@ -652,11 +640,10 @@ async function startOwnedService(options: ServiceOptions, guardian: Awaited<Retu
         vite.middlewares(request, response);
       } else {
         const generation = /^\/panel-release\/([a-f0-9]{64})(\/.*)$/.exec(path);
-        const release = generation ? releases.get(generation[1]!) : undefined;
-        const selectedFiles = generation ? release?.files : files;
+        const release = panels.get(generation?.[1]);
         const filePath = generation ? generation[2]! : path === '/' ? '/index.html' : path;
-        const raw = selectedFiles?.get(filePath);
-        const file = raw && /\.(html|js|css)$/.test(filePath) ? panelDocument(raw, release?.identity ?? activePanelIdentity) : raw;
+        const raw = release?.files.get(filePath);
+        const file = release && raw && /\.(html|js|css)$/.test(filePath) ? panelDocument(raw, release.identity) : raw;
         if (!file) { reject(404, '文件不存在。'); return; }
         const types: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
         response.writeHead(200, { 'Content-Type': `${types[extname(path === '/' ? 'index.html' : path)] ?? 'application/octet-stream'}; charset=utf-8` });

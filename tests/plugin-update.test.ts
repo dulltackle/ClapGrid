@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { beginEdit } from '../src/shared/client.js';
 import { expect, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { mkdirSync, cpSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, cpSync, writeFileSync, readFileSync, existsSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { dependencyView } from './helpers/temporary-repository.js';
@@ -42,7 +42,7 @@ test('旧包和旧服务升级后保留项目，安装失败恢复旧包，缺�
   writeFileSync(host, `#!/usr/bin/env node\nrequire('node:readline').createInterface({input:process.stdin}).on('line',l=>{const r=JSON.parse(l);if(r.method==='initialize')console.log(JSON.stringify({id:r.id,result:{}}));if(r.method==='thread/read')console.log(JSON.stringify({id:r.id,result:{thread:{id:'00000000-0000-4000-8000-000000000071',cwd:${JSON.stringify(workspace)}}}}));});`, { mode: 0o700 });
   // 只替换外部安装器进程；包、HTTP 服务、SQLite 项目和打开入口均为真实实现。
   const installer = join(root, 'installer.cjs');
-  writeFileSync(installer, `#!/usr/bin/env node\nconst fs=require('node:fs'),p=require('node:path');const src=${JSON.stringify(marketSource)};const version=JSON.parse(fs.readFileSync(p.join(src,'.codex-plugin/plugin.json'))).version;const dst=p.join(${JSON.stringify(cache)},'personal/clapgrid',version);fs.mkdirSync(dst,{recursive:true});fs.cpSync(src,dst,{recursive:true});if(fs.existsSync(${JSON.stringify(join(root, 'fail'))})){fs.unlinkSync(${JSON.stringify(join(root, 'fail'))});process.exit(1);}console.log('{}');`, { mode: 0o700 });
+  writeFileSync(installer, `#!/usr/bin/env node\nconst fs=require('node:fs'),p=require('node:path');const src=${JSON.stringify(marketSource)};const version=JSON.parse(fs.readFileSync(p.join(src,'.codex-plugin/plugin.json'))).version;const dst=p.join(${JSON.stringify(cache)},'personal/clapgrid',version);fs.mkdirSync(dst,{recursive:true});fs.cpSync(src,dst,{recursive:true});fs.writeFileSync(${JSON.stringify(join(root, 'selected'))},version);if(fs.existsSync(${JSON.stringify(join(root, 'fail'))})){fs.unlinkSync(${JSON.stringify(join(root, 'fail'))});process.exit(1);}console.log('{}');`, { mode: 0o700 });
   const env = { ...process.env, CLAPGRID_CODEX_BIN: host, XDG_DATA_HOME: join(root, 'data') };
   const ownedServices = new Map<string, ReturnType<typeof serviceProcess>>();
   const runtime = async (pkg: string, action: string, idleOnly = false) => { const result = JSON.parse((await execCommand(process.execPath, [join(pkg, 'dist/runtime.js'), action, '--workspace', workspace, '--thread', '00000000-0000-4000-8000-000000000071', ...(idleOnly ? ['--idle-only'] : [])], { env })).stdout); if (result.pid && result.pid !== process.pid && !ownedServices.has(result.instanceId)) ownedServices.set(result.instanceId, serviceProcess(result.pid)); return result; };
@@ -77,12 +77,28 @@ test('旧包和旧服务升级后保留项目，安装失败恢复旧包，缺�
   writeFileSync(join(root, 'fail'), '本次安装失败');
   const failed = await execCommand(process.execPath, args.map(arg => arg === next ? third : arg), { env }).then(() => { throw Error('应该失败'); }, error => JSON.parse(error.stdout));
   assert.equal(failed.rollback, 'restored');
+  assert.equal(existsSync(installed(third)), false);
+  assert.equal(readFileSync(join(root, 'selected'), 'utf8'), identity(next).version);
+  assert.equal(identity(installed(next)).contentFingerprint, identity(next).contentFingerprint);
+  assert.equal(JSON.parse(readFileSync(join(failed.backup, 'recovery.json'), 'utf8')).result, 'restored');
   assert.equal(identity(marketSource).contentFingerprint, identity(next).contentFingerprint);
   const recovered = await runtime(installed(next), 'workspace-status');
   assert.equal(recovered.snapshot.project.id, before.snapshot.project.id);
   assert.equal(recovered.snapshot.segments[0].text, '升级后保留的文案');
   await runtime(installed(next), 'workspace-stop');
   await waitForServiceExit(ownedServices.get(recovered.instanceId)!);
+  renameSync(installed(next), join(root, 'offline-cache'));
+  await runtime(next, 'open');
+  writeFileSync(join(root, 'fail'), '没有旧缓存时安装失败');
+  const missing = await execCommand(process.execPath, args.map(arg => arg === next ? third : arg), { env })
+    .then(() => { throw Error('应该失败'); }, error => JSON.parse(error.stdout));
+  assert.equal(missing.rollback, 'restored', missing.rollbackError);
+  assert.equal(existsSync(installed(next)), false);
+  assert.equal(readFileSync(join(root, 'selected'), 'utf8'), identity(next).version);
+  const reopened = await runtime(next, 'workspace-status');
+  assert.equal(reopened.snapshot.project.id, before.snapshot.project.id);
+  await runtime(next, 'workspace-stop');
+  await waitForServiceExit(ownedServices.get(reopened.instanceId)!);
   const previousHost = process.env.CLAPGRID_CODEX_BIN; process.env.CLAPGRID_CODEX_BIN = host;
   let finish!: (response: Response) => void;
   let taskService: Awaited<ReturnType<typeof startService>> | undefined;
