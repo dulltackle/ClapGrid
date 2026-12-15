@@ -11,6 +11,7 @@ import { exportEncodingArguments } from './export-media.js';
 import { checkExport, measureExportAudio } from './export-checks.js';
 import { mediaProcess } from './media-process.js';
 import { mixExportAudio } from './export-mix.js';
+import { decodedSpeechDuration } from './speech.js';
 
 export type RenderSegment = { segment: Segment; projectDirectory: string; styleId?: string; assetMimes?: Record<string, string>; videos: { path: string; start: number; assetId?: string; kind?: 'image' | 'video' }[]; plan?: VisualPlan; audio: string; duration: number; speechDuration: number; timestamps?: SpeechTimestamp[] };
 const localInput = ['-protocol_whitelist', 'file,pipe'];
@@ -18,10 +19,7 @@ const localInput = ['-protocol_whitelist', 'file,pipe'];
 export async function prepareExportAudio(source: string, directory: string, index: number, signal: AbortSignal) {
   const audio = join(directory, `audio-${index}.wav`);
   await mediaProcess('ffmpeg', ['-v', 'error', '-nostdin', '-xerror', ...localInput, '-format_whitelist', 'mp3,wav', '-i', source, '-map', '0:a:0', '-vn', '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', audio], { signal });
-  const { stdout } = await mediaProcess('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', audio], { signal });
-  const duration = Number(JSON.parse(stdout).format?.duration);
-  if (!Number.isFinite(duration) || duration <= 0) throw new Error('无法确认配音时长');
-  return { audio, duration };
+  return { audio, duration: await decodedSpeechDuration(audio, signal) };
 }
 
 export async function renderExportSegment(input: RenderSegment, settings: ExportSettings, directory: string, index: number, taskId: string, signal: AbortSignal) {
@@ -85,7 +83,7 @@ export async function renderExportSegment(input: RenderSegment, settings: Export
   } else filters.push(`[${visual}]null[out]`);
   await mediaProcess('ffmpeg', ['-v', 'error', '-nostdin', '-xerror', '-filter_complex_threads', '1', ...sources.flatMap(source => [...localInput, ...(source.rendered ? ['-format_whitelist', 'matroska,webm'] : []), ...(source.kind === 'image' ? ['-loop', '1', '-framerate', String(settings.fps)] : []), '-i', source.path]),
     ...localInput, '-i', input.audio, '-map', '[out]', '-map', `${sources.length}:a:0`, '-filter_complex', filters.join(';'),
-    ...(pause ? ['-af', `adelay=${Math.round(pause * 1000)}`] : []), '-t', String(input.duration),
+    '-af', `${pause ? `adelay=${Math.round(pause * 1000)},` : ''}apad=whole_dur=${input.duration}`, '-t', String(input.duration),
     '-c:v', 'ffv1', '-level', '3', '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'pcm_s16le', '-f', 'matroska', `clip-${index}.mkv`], { cwd: directory, signal });
   return [...new Set(sources.filter(source => source.rendered).map(source => basename(source.path)))];
 }

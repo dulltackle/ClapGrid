@@ -26,6 +26,17 @@ export async function decodedSpeechDuration(path: string, signal?: AbortSignal):
   return duration;
 }
 
+export async function segmentTiming(path: string, pause: number, signal?: AbortSignal) {
+  const speechDuration = await decodedSpeechDuration(path, signal);
+  return { speechDuration, duration: speechDuration + pause };
+}
+
+export function durationsMatch(a: number, b: number) {
+  // 采样点除法和停顿加法的舍入误差可能同向叠加。
+  const roundoff = 2 * Number.EPSILON * Math.max(a, b);
+  return Math.abs(a - b) <= 0.001 + roundoff;
+}
+
 export async function synthesize(input: SpeechInput, key: string, requestId: string, runtime: SpeechRuntime, signal: AbortSignal): Promise<{ audio: Buffer; timestamps?: SpeechTimestamp[] }> {
   try {
     const response = await (runtime.fetch ?? fetch)('https://tokendance.space/gateway/ark/v3/tts/unidirectional', {
