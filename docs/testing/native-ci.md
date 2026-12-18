@@ -8,7 +8,7 @@
 
 ## 并发选择
 
-`check.yml` 把类型检查与生产构建、Vitest 3 个分片、Playwright 2 个分片拆为并行 job；汇总 job 保持 `check` 名称供分支保护使用（[ADR0017](../adr/0017-parallel-ci-jobs.md)）。两套测试和进程追踪使用同一个镜像和 `test-environment` composite action。类型检查与生产构建在宿主 runner 上运行，无需媒体环境。
+`check.yml` 并行运行类型检查与生产构建、Vitest 8 个分片和 Playwright 2 个分片。汇总 job 保持 `check` 名称供分支保护使用（[ADR0017](../adr/0017-parallel-ci-jobs.md)）。两套测试和进程追踪使用同一个镜像和 `test-environment` composite action。类型检查与生产构建在宿主 runner 上运行，无需媒体环境。
 
 分片使用框架原生 `--shard`，按文件路径哈希均分文件数，各片负载不均；不按历史耗时自建分配。各 job 内 Vitest 使用 50% workers（CI 4 vCPU 为 2 workers），Playwright 使用 3 workers（[#215](https://github.com/dulltackle/ClapGrid/issues/215)）。
 
