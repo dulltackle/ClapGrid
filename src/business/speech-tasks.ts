@@ -136,11 +136,15 @@ export function speechTasks(db: DatabaseSync, mediaDirectory: string, runtime: S
     getPreviewSpeech(segments: Snapshot['segments']) {
       const settings = voice();
       const matches = inputMatcher(segments, settings);
-      const taskIds = new Map<string, string>();
+      const bySegment = new Map<string, { hasRecording: boolean; taskId?: string }>(
+        segments.map(segment => [segment.id, { hasRecording: false }]));
       for (const task of recordings()) {
-        if (matches(task)) taskIds.set(task.segmentId, task.id);
+        const selection = bySegment.get(task.segmentId);
+        if (!selection) continue;
+        selection.hasRecording = true;
+        if (matches(task)) selection.taskId = task.id;
       }
-      return { voice: settings, taskIds };
+      return { voice: settings, bySegment };
     },
     getSpeechStatus(): SpeechStatus {
       const settings = voice(); const segments = snapshot().segments; const all = tasks();

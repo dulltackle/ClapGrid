@@ -110,11 +110,11 @@ async function ready(t: Pick<Resources, 'createDirectory' | 'execBytes' | 'openB
   const source = join(root, 'source.mp4'); const audio = join(root, 'speech.mp3');
   (await t.execBytes('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=96x96:r=25:d=0.4', '-f', 'lavfi', '-i', 'color=c=blue:s=96x96:r=25:d=0.6', '-f', 'lavfi', '-i', 'sine=frequency=1000:duration=1', '-filter_complex', `[0:v][1:v]concat=n=2:v=1:a=0,setsar=${options.sar ?? 1}[v]`, '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-c:a', 'aac', source]));
   (await t.execBytes('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', options.speechSource ?? `sine=frequency=440:duration=${options.duration ?? 0.8}`, '-ar', '24000', audio]));
-  let failSpeech = false;
-  const payload = readFileSync(audio).toString('base64');
+  let failSpeech: number | undefined;
+  let payload = readFileSync(audio).toString('base64');
   const directory = join(root, 'project');
   const business = t.openBusiness(directory, { key: () => 'test-key', configPath: '.env', fetch: (async () => failSpeech
-    ? new Response('失败', { status: 500 })
+    ? new Response('失败', { status: failSpeech })
     : new Response(`data: {"code":0,"data":"${payload}"}\n\ndata: {"code":20000000}\n\n`)) as typeof fetch });
   let closing: Promise<void> | undefined;
   const close = () => closing ??= business.close();
@@ -146,12 +146,89 @@ async function ready(t: Pick<Resources, 'createDirectory' | 'execBytes' | 'openB
     } finally { business.release(editing); }
   };
   await compose();
-  return { root, directory, business, close, asset, first, second, waitSpeech, compose, failNextSpeech: () => { failSpeech = true; } };
+  return { root, directory, business, close, asset, first, second, waitSpeech, compose,
+    setSpeechAudio: (path: string) => { payload = readFileSync(path).toString('base64'); },
+    failNextSpeech: (status = 500) => { failSpeech = status; } };
 }
 
 async function probe(t: Pick<Resources, 'execText'>, path: string) { return JSON.parse((await t.execText('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', path], { encoding: 'utf8' }))); }
 function frame(t: Pick<Resources, 'execBytes'>, path: string, seconds: number) { return t.execBytes('ffmpeg', ['-v', 'error', '-ss', String(seconds), '-i', path, '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { maxBuffer: 8 * 1024 * 1024 }); }
 function pixel(data: Buffer, x: number, y: number) { return [...data.subarray((y * 1920 + x) * 3, (y * 1920 + x) * 3 + 3)]; }
+
+function decodeAudio(execBytes: Resources['execBytes'], path: string) {
+  return execBytes('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 'f32le', '-']);
+}
+
+function level(audio: Buffer, frequency: number, from: number, to: number) {
+  let real = 0; let imaginary = 0;
+  const start = Math.round(from * 48000); const end = Math.round(to * 48000);
+  for (let i = start; i < end; i++) {
+    const sample = audio.readFloatLE(i * 4);
+    const phase = 2 * Math.PI * frequency * i / 48000;
+    real += sample * Math.cos(phase); imaginary += sample * Math.sin(phase);
+  }
+  return 20 * Math.log10(2 * Math.hypot(real, imaginary) / (end - start));
+}
+
+async function renderPreview(business: ReturnType<typeof openBusiness>, segmentId: string) {
+  const submitted = business.submitPreview(segmentId);
+  expect(submitted).toMatchObject({ state: 'accepted', total: 1, preview: { segmentId } });
+  await expect.poll(() => business.getVisualPreviews().locked, { timeout: 30000 }).toBe(false);
+  return business.getVisualPreviews().tasks.find(task => task.id === submitted.id)!;
+}
+
+test.for(['更新的配音不匹配', '重新生成失败', '选中的音频损坏'])('第二句片段合成预览使用最近的有效配音（%s）', { timeout: 60000 }, async (scenario, { createDirectory, execBytes, openBusiness }) => {
+  const { root, business, second, waitSpeech, compose, setSpeechAudio, failNextSpeech } = await ready({ createDirectory, execBytes, openBusiness });
+  const segmentId = second.id;
+  const original = business.getCurrentSpeechAudio(segmentId);
+  const { voice } = business.getSpeechStatus();
+  async function generate(frequency: number) {
+    const path = join(root, `${frequency}.mp3`);
+    await execBytes('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `sine=frequency=${frequency}:duration=0.8`, '-ar', '24000', path]);
+    setSpeechAudio(path);
+    const { id } = business.submitSpeech({ requestId: randomUUID(), segmentId });
+    await waitSpeech();
+    expect(business.getSpeechStatus().tasks.at(-1)).toMatchObject({ id, state: 'succeeded' });
+    return id;
+  }
+  const selected = await generate(660);
+  if (scenario === '更新的配音不匹配') {
+    business.setVoice({ ...voice, speechRate: 10 });
+    await generate(880);
+    business.setVoice(voice);
+  } else if (scenario === '重新生成失败') {
+    failNextSpeech(429);
+    business.submitSpeech({ requestId: randomUUID(), segmentId });
+    await waitSpeech();
+    expect(business.getSpeechStatus().tasks.at(-1)?.state).toBe('failed');
+    const token = business.acquire('codex');
+    const expected = business.getSnapshot().segments[1]!;
+    await business.modifyBatch(token, { changes: [{ kind: 'pause', expected, seconds: 0.2 }] });
+    business.release(token);
+    await compose();
+  } else {
+    writeFileSync(business.getSpeechAudio(selected), '损坏配音');
+    expect(readFileSync(original).length).toBeGreaterThan(0);
+  }
+  const before = business.getSnapshot();
+  const task = await renderPreview(business, segmentId);
+  expect(business.getSnapshot()).toEqual(before);
+  expect(task.preview!.input).toBe(JSON.stringify([before.segments[1], before.exportSettings, voice, selected]));
+  if (scenario === '选中的音频损坏') {
+    expect(task).toMatchObject({ state: 'failed', current: false, completed: 0, issues: [
+      { segmentId, order: 2, field: 'speech', message: expect.stringContaining('配音不可读或不可解码') },
+    ] });
+    expect(task.output).toBeUndefined();
+    return;
+  }
+  const pause = scenario === '重新生成失败' ? 0.2 : 0;
+  expect(task, JSON.stringify(task)).toMatchObject({ state: 'succeeded', current: true, completed: 1,
+    segmentBoundaries: [{ segmentId, order: 2, start: 0, duration: 0.8 + pause }] });
+  const audio = await decodeAudio(execBytes, task.output!.path);
+  expect(level(audio, 660, 0.3, 0.6)).toBeGreaterThan(-30);
+  expect(level(audio, 440, 0.3, 0.6)).toBeLessThan(-60);
+  expect(level(audio, 880, 0.3, 0.6)).toBeLessThan(-60);
+});
 
 test('全片背景乐循环或截断、随配音压低并淡出，片段合成预览保留原配音', { timeout: 60000 }, async ({ createDirectory, execBytes, execText, openBusiness }) => {
   const { business, root, first, compose } = await ready({ createDirectory, execBytes, openBusiness }, {
@@ -163,30 +240,14 @@ test('全片背景乐循环或截断、随配音压低并淡出，片段合成�
   await business.setBackgroundMusic(token, null, sourcePath);
   business.release(token);
 
-  const decode = (path: string) => execBytes('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 'f32le', '-']);
+  const decode = (path: string) => decodeAudio(execBytes, path);
   const audioDuration = async (path: string) => {
     const metadata = await probe({ execText }, path);
     return Number(metadata.streams.find((stream: { codec_type: string }) => stream.codec_type === 'audio').duration);
   };
-  const level = (audio: Buffer, frequency: number, from: number, to: number) => {
-    let real = 0; let imaginary = 0;
-    const start = Math.round(from * 48000); const end = Math.round(to * 48000);
-    for (let i = start; i < end; i++) {
-      const sample = audio.readFloatLE(i * 4);
-      const phase = 2 * Math.PI * frequency * i / 48000;
-      real += sample * Math.cos(phase); imaginary += sample * Math.sin(phase);
-    }
-    return 20 * Math.log10(2 * Math.hypot(real, imaginary) / (end - start));
-  };
 
   async function previewFirst() {
-    const submitted = business.submitPreview(first.id);
-    let preview: ExportTask | undefined;
-    await expect.poll(() => {
-      const { tasks, locked } = business.getVisualPreviews();
-      preview = tasks.find(task => task.id === submitted.id);
-      return !locked && preview?.state;
-    }, { timeout: 30000 }).toMatch(/succeeded|failed/);
+    const preview = await renderPreview(business, first.id);
     assert.equal(preview?.state, 'succeeded', JSON.stringify(preview));
     return preview;
   }
