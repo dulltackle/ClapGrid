@@ -2,6 +2,13 @@ name: 自动检查
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      shards:
+        description: Vitest 分片数
+        type: choice
+        options: ['3', '8']
+        default: '3'
+        required: true
 # 自动初次运行同 workflow/event/ref 替换；手动及 rerun 独占组，不让旧提交重跑取消新提交。
 concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.run_attempt != '1') && format('isolated-{0}-{1}', github.run_id, github.run_attempt) || format('{0}-{1}', github.event_name, github.ref) }}
@@ -44,7 +51,7 @@ jobs:
           retention-days: 14
 
   vitest:
-    name: 全套 Vitest 逻辑与服务测试 (${{ matrix.shard }}/3)
+    name: 全套 Vitest 逻辑与服务测试 (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -60,13 +67,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON(inputs.shards == '8' && '[1,2,3,4,5,6,7,8]' || '[1,2,3]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/test-environment
       - name: 全套 Vitest 逻辑与服务测试（分片）
         id: vitest
-        run: /usr/bin/time -v -o logs/vitest-resources.txt node_modules/.bin/vitest run --shard=${{ matrix.shard }}/3 --reporter=default --reporter=json --outputFile.json=logs/vitest.json 2>&1 | tee logs/vitest.log
+        run: /usr/bin/time -v -o logs/vitest-resources.txt node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json=logs/vitest.json 2>&1 | tee logs/vitest.log
       # 只对实际启动过的阶段要求报告；失败/取消仍尝试保留原生结果。
       - name: 核对 Vitest 必需报告已保存
         if: ${{ always() && steps.vitest.outcome != '' && steps.vitest.outcome != 'skipped' }}
