@@ -7,10 +7,10 @@ import { expect, vi } from 'vitest';
 import { exportTasks } from '../src/business/export-tasks.js';
 import { projectAccess } from '../src/business/project-access.js';
 import { speechTasks } from '../src/business/speech-tasks.js';
-import { defaultExportSettings, defaultVoice, type Segment, type Snapshot, type SpeechTask } from '../src/shared/contracts.js';
+import { defaultExportSettings, defaultVoice, exportOutput, type Segment, type Snapshot, type SpeechTask } from '../src/shared/contracts.js';
 import { test, type ResourceFixtures } from './helpers/resource-test.js';
 
-function previewProject({ createDirectory, openConnection }: Pick<ResourceFixtures, 'createDirectory' | 'openConnection'>, count: number) {
+function previewProject({ createDirectory, openConnection }: Pick<ResourceFixtures, 'createDirectory' | 'openConnection'>, count: number, withHistory = true) {
   const directory = createDirectory(join(tmpdir(), 'clapgrid-previews-'));
   mkdirSync(join(directory, 'exports'));
   const createdAt = '2026-01-02T03:04:05.000Z';
@@ -28,7 +28,8 @@ function previewProject({ createDirectory, openConnection }: Pick<ResourceFixtur
   const speech = speechTasks(db, directory, { key, configPath: '' }, snapshot, verify, access, unused);
   const status = vi.fn(speech.getSpeechStatus);
   const exports = exportTasks(db, {
-    snapshot, access, verify, speech: status, previewSpeech: speech.getPreviewSpeech, settings: unused, video: unused, audio: unused,
+    snapshot, access, verify, speech: status, previewSpeech: speech.getPreviewSpeech, video: unused, audio: unused,
+    settings: async () => ({ settings: defaultExportSettings, backgroundMusic: null, output: exportOutput, issues: [] }),
   });
   function recordSpeech(segment: Segment, fields: Partial<SpeechTask> = {}) {
     const taskId = randomUUID();
@@ -49,22 +50,22 @@ function previewProject({ createDirectory, openConnection }: Pick<ResourceFixtur
     }));
     return { id, path, segmentId, input };
   }
-  const previews = project.segments.map(segment => {
+  const previews = withHistory ? project.segments.map(segment => {
     const taskId = recordSpeech(segment);
     const input = JSON.stringify([segment, defaultExportSettings, defaultVoice, taskId]);
     return recordPreview(segment.id, input);
-  });
+  }) : [];
   return { exports, snapshot, status, key, project, recordSpeech, speech, previews, recordPreview };
 }
 
-function measuredQuery({ exports, snapshot, status, key }: ReturnType<typeof previewProject>, expected: number) {
+function measure<T>({ snapshot, status, key }: ReturnType<typeof previewProject>, run: () => T) {
   snapshot.mockClear();
   status.mockClear();
   key.mockClear();
   const get = vi.spyOn(StatementSync.prototype, 'get');
   const all = vi.spyOn(StatementSync.prototype, 'all');
   try {
-    const { tasks } = exports.getVisualPreviews();
+    const result = run();
     const queries = [...get.mock.contexts, ...all.mock.contexts].map(statement => (statement as StatementSync).sourceSQL);
     const reads = {
       snapshots: snapshot.mock.calls.length,
@@ -72,12 +73,60 @@ function measuredQuery({ exports, snapshot, status, key }: ReturnType<typeof pre
       speechTasks: queries.filter(sql => /\bspeech_tasks\b/i.test(sql)).length,
       status: status.mock.calls.length,
     };
-    expect(reads, JSON.stringify(reads)).toEqual({ snapshots: expected, voice: expected, speechTasks: expected, status: 0 });
-    expect(queries.some(sql => /\bspeech_operations\b/i.test(sql))).toBe(false);
-    expect(key).not.toHaveBeenCalled();
-    return tasks;
+    return { result, reads, operations: queries.some(sql => /\bspeech_operations\b/i.test(sql)), keyReads: key.mock.calls.length };
   } finally { get.mockRestore(); all.mockRestore(); }
 }
+
+function measuredQuery(fixture: ReturnType<typeof previewProject>, expected: number) {
+  const query = measure(fixture, () => fixture.exports.getVisualPreviews());
+  expect(query.reads).toEqual({ snapshots: expected, voice: expected, speechTasks: expected, status: 0 });
+  expect(query.operations).toBe(false);
+  expect(query.keyReads).toBe(0);
+  return query.result.tasks;
+}
+
+test.for([false, true])('提交第二句片段合成预览只读取一次项目和配音，重复提交不再读取（已有历史：%s）', async (withHistory, { createDirectory, openConnection }) => {
+  const fixture = previewProject({ createDirectory, openConnection }, 2, withHistory);
+  const { exports, project, snapshot } = fixture;
+  const segmentId = project.segments[1]!.id;
+  try {
+    const first = measure(fixture, () => exports.submitPreview(segmentId));
+    const submitted = snapshot.mock.results[0]!.value;
+    const repeat = measure(fixture, () => exports.submitPreview(segmentId));
+    expect(first.result).toMatchObject({ state: 'accepted', total: 1, preview: { segmentId } });
+    expect(repeat.result).toEqual(first.result);
+    expect(repeat).toMatchObject({ reads: { snapshots: 0, voice: 0, speechTasks: 0, status: 0 }, operations: false, keyReads: 0 });
+    expect(first).toMatchObject({ reads: { snapshots: 1, voice: 1, speechTasks: 1, status: 0 }, operations: false, keyReads: 0 });
+    expect(submitted).toEqual(project);
+  } finally { await exports.close(); }
+});
+
+test('不存在的口播片段同步拒绝，不读取配音或创建任务', async ({ createDirectory, openConnection }) => {
+  const fixture = previewProject({ createDirectory, openConnection }, 2, false);
+  const { exports } = fixture;
+  try {
+    const missing = measure(fixture, () => expect(() => exports.submitPreview(randomUUID())).toThrow('口播片段不存在'));
+    expect(missing).toMatchObject({ reads: { snapshots: 1, voice: 0, speechTasks: 0, status: 0 }, operations: false, keyReads: 0 });
+    expect(exports.getVisualPreviews()).toEqual({ locked: false, tasks: [] });
+  } finally { await exports.close(); }
+});
+
+test.for(['配音缺失', '配音待更新'])('片段合成预览受理后在校验时报告%s', async (message, { createDirectory, openConnection }) => {
+  const { exports, project, recordSpeech } = previewProject({ createDirectory, openConnection }, 2, false);
+  const second = project.segments[1]!;
+  recordSpeech(project.segments[0]!);
+  recordSpeech(second, { state: 'failed' });
+  recordSpeech(second, { audioRemoved: true });
+  if (message === '配音待更新') recordSpeech(second, { input: { text: '旧文案', voice: defaultVoice } });
+  try {
+    const accepted = exports.submitPreview(second.id);
+    expect(accepted).toMatchObject({ state: 'accepted', issues: [] });
+    await expect.poll(() => exports.getVisualPreviews().locked).toBe(false);
+    const [task] = exports.getVisualPreviews().tasks;
+    expect(task).toMatchObject({ id: accepted.id, state: 'failed', current: false });
+    expect(task!.issues.filter(issue => issue.field === 'speech')).toEqual([{ segmentId: second.id, order: 2, field: 'speech', message }]);
+  } finally { await exports.close(); }
+});
 
 test.for([0, 1, 3, 10])('单次列表查询核对 %i 条片段合成预览时按需读取项目和配音', (count, { createDirectory, openConnection }) => {
   const fixture = previewProject({ createDirectory, openConnection }, count);

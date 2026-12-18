@@ -19,7 +19,7 @@ type ExportInputs = {
   settings: (signal?: AbortSignal) => Promise<ExportStatus>;
   access: ProjectAccess;
   speech: () => SpeechStatus;
-  previewSpeech: (segments: Segment[]) => { voice: Voice; taskIds: ReadonlyMap<string, string> };
+  previewSpeech: (segments: Segment[]) => { voice: Voice; bySegment: ReadonlyMap<string, { hasRecording: boolean; taskId?: string }> };
   video: (id: string) => string;
   audio: (id: string) => { path: string; timestamps?: SpeechTimestamp[] };
   verify: () => void;
@@ -62,8 +62,27 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
   function previewListInputs() {
     const snapshot = inputs.snapshot();
     const segments = new Map(snapshot.segments.map(segment => [segment.id, segment]));
-    const { voice, taskIds } = inputs.previewSpeech(snapshot.segments);
-    return (id: string) => previewIdentity(snapshot, segments.get(id), voice, taskIds.get(id));
+    const { voice, bySegment } = inputs.previewSpeech(snapshot.segments);
+    return (id: string) => previewIdentity(snapshot, segments.get(id), voice, bySegment.get(id)?.taskId);
+  }
+  function productionInputs(snapshot: Snapshot, previewSegmentId?: string) {
+    if (previewSegmentId === undefined) {
+      const speech = inputs.speech();
+      return { segments: snapshot.segments, speechFor(segmentId: string) {
+        const recordings = speech.audio.filter(audio => audio.segmentId === segmentId);
+        return { hasRecording: recordings.length > 0, taskId: recordings.filter(audio => audio.valid).at(-1)?.taskId };
+      } };
+    }
+    const segment = snapshot.segments.find(segment => segment.id === previewSegmentId);
+    if (!segment) throw new Error('口播片段不存在');
+    const segments = [segment];
+    const { voice, bySegment } = inputs.previewSpeech(segments);
+    const selection = bySegment.get(segment.id)!;
+    const preview: ExportTask['preview'] = {
+      segmentId: segment.id, storage: 'previews', input: previewIdentity(snapshot, segment, voice, selection.taskId),
+      ...(segment.subtitle.mode === 'default' && { defaultSubtitleHash: defaultSubtitleHash() }),
+    };
+    return { segments, preview, speechFor: () => selection };
   }
   function matchesPreview(preview: NonNullable<ExportTask['preview']>, input: string) {
     return preview.input === input && (preview.defaultSubtitleHash === undefined || preview.defaultSubtitleHash === defaultSubtitleHash());
@@ -133,14 +152,9 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
       if (active) { if (active.preview?.segmentId !== previewSegmentId) throw new Error('已有制作任务进行中'); return structuredClone(active); }
       inputs.access.assertAllowed('export');
       const snapshot = inputs.snapshot();
-      if (previewSegmentId) {
-        if (!snapshot.segments.some(segment => segment.id === previewSegmentId)) throw new Error('口播片段不存在');
-        snapshot.segments = snapshot.segments.filter(segment => segment.id === previewSegmentId);
-      }
-      const speech = inputs.speech();
-      const task: ExportTask = { id: randomUUID(), createdAt: new Date().toISOString(), state: 'accepted', message: '已受理，尚未完成', completed: 0, total: snapshot.segments.length,
-        issues: [], warnings: [], ...(previewSegmentId ? { preview: { segmentId: previewSegmentId, storage: 'previews', input: previewInput(previewSegmentId),
-          ...(snapshot.segments[0]!.subtitle.mode === 'default' && { defaultSubtitleHash: defaultSubtitleHash() }) } } : {}) };
+      const { segments, preview, speechFor } = productionInputs(snapshot, previewSegmentId);
+      const task: ExportTask = { id: randomUUID(), createdAt: new Date().toISOString(), state: 'accepted', message: '已受理，尚未完成', completed: 0, total: segments.length,
+        issues: [], warnings: [], ...(preview && { preview }) };
       const release = inputs.access.beginTask('export');
       try { save(task); } catch (error) { release(); throw error; }
       active = task;
@@ -153,12 +167,12 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
         try {
           signal.throwIfAborted();
           task.state = 'validating'; task.message = '正在汇总导出问题'; save(task);
-          if (!snapshot.segments.length) task.issues.push({ field: 'project', message: '空项目不能导出' });
+          if (!segments.length) task.issues.push({ field: 'project', message: '空项目不能导出' });
           const workspace = await outputFiles.prepare();
           const render: RenderSegment[] = [];
           const videos = new Map<string, { path: string; duration: number; kind?: 'image' | 'video' }>();
           let copyIndex = 0;
-          for (const [index, segment] of snapshot.segments.entries()) {
+          for (const [index, segment] of segments.entries()) {
             signal.throwIfAborted();
             const location = { segmentId: segment.id, order: segment.order };
             const native = segment.materials !== undefined;
@@ -189,12 +203,11 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
                 task.issues.push({ ...location, field: 'start', message: '视频起点必须大于等于零且严格小于视频时长' });
               }
             }
-            const recordings = speech.audio.filter(audio => audio.segmentId === segment.id);
-            const current = recordings.filter(audio => audio.valid).at(-1);
-            if (!current) task.issues.push({ ...location, field: 'speech', message: recordings.length ? '配音待更新' : '配音缺失' });
+            const { taskId, hasRecording } = speechFor(segment.id);
+            if (!taskId) task.issues.push({ ...location, field: 'speech', message: hasRecording ? '配音待更新' : '配音缺失' });
             else {
               try {
-                const { path: source, timestamps } = inputs.audio(current.taskId);
+                const { path: source, timestamps } = inputs.audio(taskId);
                 const copied = await outputFiles.copy('speech', index, source);
                 const { duration, speechDuration } = await segmentTiming(copied, segment.pause, signal);
                 const { audio, duration: wavDuration } = await prepareExportAudio(copied, workspace, index, signal);
@@ -248,7 +261,7 @@ export function exportTasks(db: DatabaseSync, inputs: ExportInputs) {
           assembled = result;
         } catch (error) {
           task.message = signal.aborted ? '导出已取消' : (error as Error).message;
-          if (task.segmentId) task.issues.push({ segmentId: task.segmentId, order: snapshot.segments.find(segment => segment.id === task.segmentId)?.order, field: 'video', message: task.message });
+          if (task.segmentId) task.issues.push({ segmentId: task.segmentId, order: segments.find(segment => segment.id === task.segmentId)?.order, field: 'video', message: task.message });
         }
         const resultMessage = task.message;
         task.state = 'cleaning'; task.message = '正在停止任务并清理本次临时文件'; save(task);
