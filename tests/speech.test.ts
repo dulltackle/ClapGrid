@@ -1,11 +1,16 @@
 import { test } from './helpers/resource-test.js';
+import { speechState } from './helpers/speech-state.js';
 import { expect } from 'vitest';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { mediaScope } from '../src/business/media-guardian.js';
+import { createBusinessMcp } from '../src/mcp/server.js';
+import { modifyBatch, panelClient, queryExports, querySpeech, queryStatus } from '../src/shared/client.js';
 import { defaultVoice } from '../src/shared/contracts.js';
 import recording from './fixtures/tokendance-speech/captures.json' with { type: 'json' };
 
@@ -183,18 +188,110 @@ test('服务异常不重试，失败保留旧配音；中断任务重开标记�
   }
 });
 
-test('等待配音运行阶段时，已失败的任务立即报告原始原因', async ({ createDirectory, openBusiness }) => {
+test('按任务 ID 等待配音，忽略同一片段的历史终态并等到新任务开始运行', async ({ createDirectory, openBusiness, openConnection }) => {
   const directory = createDirectory(join(tmpdir(), 'clapgrid-speech-phase-'));
-  const business = openBusiness(directory, { key: () => 'controlled', configPath: 'controlled', fetch: async () => new Response('', { status: 401 }) });
+  let pending: Promise<void> | undefined;
+  const business = openBusiness(directory, { key: () => 'controlled', configPath: 'controlled', fetch: async () => {
+    await pending;
+    return new Response('', { status: 401 });
+  } });
+  const segmentId = business.addSegment('再次配音').segments[0]!.id;
+  const previous = business.submitSpeech({ requestId: randomUUID(), segmentId });
+  await speechState(() => business.getSpeechStatus(), previous.id, 'failed');
+  const before = business.getSpeechStatus();
+  pending = new Promise<void>(resolve => { openConnection(() => ({ close: resolve })); });
+  const task = business.submitSpeech({ requestId: randomUUID(), segmentId });
+  const queued = business.getSpeechStatus();
+  expect(queued.tasks.at(-1)?.state).toBe('accepted');
+  const snapshots = [before, queued];
+  const read = () => snapshots.shift() ?? business.getSpeechStatus();
+  expect(await speechState(read, task.id, 'running')).toMatchObject({ id: task.id, state: 'running' });
+});
 
-  const segment = business.addSegment('明确失败').segments[0]!;
-  const task = business.submitSpeech({ requestId: randomUUID(), segmentId: segment.id });
-  await expect.poll(() => business.getSpeechStatus().locked).toBe(false);
-  const failed = business.getSpeechStatus().tasks.find(item => item.id === task.id)!;
-  expect(failed.state).toBe('failed');
-  const { speechState } = await import('./helpers/speech-state.js');
-  const started = performance.now();
-  const error = await speechState(() => business.getSpeechStatus(), task.id, 'running').then(() => undefined, error => error as Error);
-  expect(error?.message).toContain(failed.message);
-  expect(performance.now() - started).toBeLessThan(4000);
+for (const [status, state] of [[401, 'failed'], [500, 'unknown'], [200, 'succeeded']] as const) {
+  test(`等待配音运行阶段时，${state} 任务立即报告原始消息且不泄露输入`, async ({ createDirectory, openBusiness }) => {
+    const directory = createDirectory(join(tmpdir(), 'clapgrid-speech-phase-'));
+    let requests = 0;
+    const business = openBusiness(directory, { key: () => 'controlled', configPath: 'controlled', fetch: async () => {
+      requests++;
+      return new Response(status === 200 ? 'data: {"code":0,"data":"SUQz"}\n\ndata: {"code":20000000}\n\n' : '供应商响应正文', { status });
+    } });
+    const segment = business.addSegment('不应出现在诊断中的口播').segments[0]!;
+    const task = business.submitSpeech({ requestId: randomUUID(), segmentId: segment.id });
+    await expect.poll(() => business.getSpeechStatus().locked).toBe(false);
+    const finished = business.getSpeechStatus().tasks.find(item => item.id === task.id)!;
+    expect(finished.state).toBe(state);
+    if (status === 500) expect(finished.message).toMatch(/服务错误（HTTP 500）.*结果未知，可能已计费/);
+
+    let reads = 0;
+    const started = performance.now();
+    const error = await speechState(() => {
+      reads++;
+      return business.getSpeechStatus();
+    }, task.id, 'running').then(() => undefined, error => error as Error);
+    expect(performance.now() - started).toBeLessThan(4000);
+    expect(reads).toBe(1);
+    expect(requests).toBe(1);
+    expect(error?.message).toContain(task.id);
+    expect(error?.message).toContain('running');
+    expect(error?.message).toContain(state);
+    expect(error?.message).toContain(finished.message);
+    expect(error?.message).not.toContain(finished.input.text);
+    expect(error?.message).not.toContain(finished.input.voice.speaker);
+    expect(error?.message).not.toContain('speechRate');
+    expect(error?.message).not.toContain('供应商响应正文');
+  });
+}
+
+test('批量配音首条结果未知时，第二条仍在运行且 HTTP 和 MCP 都拒绝导出', async ({ createDirectory, openConnection, startService }) => {
+  const root = createDirectory(join(tmpdir(), 'clapgrid-speech-mixed-'));
+  const panelDirectory = join(root, 'panel');
+  mkdirSync(panelDirectory);
+  writeFileSync(join(panelDirectory, 'index.html'), '测试');
+  const requests: (string | null)[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const { url } = await startService({ projectDirectory: join(root, 'project'), panelDirectory, port: 0, speechRuntime: {
+    key: () => 'controlled', configPath: 'controlled', fetch: async (_url, options) => {
+      requests.push(new Headers(options?.headers).get('X-Api-Request-Id'));
+      if (requests.length === 1) return new Response('', { status: 500 });
+      await pending;
+      return new Response('data: {"code":0,"data":"SUQz"}\n\ndata: {"code":20000000}\n\n');
+    },
+  } });
+  openConnection(() => ({ close: finish }));
+  const mcp = openConnection(() => createBusinessMcp(url));
+  const client = openConnection(() => new Client({ name: '批量配音导出锁回归', version: '1' }));
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await mcp.connect(b);
+  await client.connect(a);
+  await modifyBatch(url, { changes: [{ kind: 'add', text: '第一条' }, { kind: 'add', text: '第二条' }] });
+  const exports = await queryExports(url);
+  const panel = panelClient(url);
+  const batch = await panel.submitSpeechBatch({ requestId: randomUUID(), mode: 'generate', scope: { kind: 'all' } });
+  expect(batch.summary.accepted).toBe(2);
+  const firstId = batch.results[0]!.taskId!;
+  const secondId = batch.results[1]!.taskId!;
+  const second = await speechState(() => querySpeech(url), secondId, 'running');
+  expect(second.id).toBe(secondId);
+  const first = await speechState(() => querySpeech(url), firstId, 'unknown');
+  expect(first.message).toMatch(/服务错误（HTTP 500）/);
+  let reads = 0;
+  await expect(speechState(() => {
+    reads++;
+    return querySpeech(url);
+  }, firstId, 'running')).rejects.toThrow(first.message);
+  expect(reads).toBe(1);
+  expect((await queryStatus(url)).taskLocked).toBe(true);
+  await expect(panel.submitExport()).rejects.toThrow('配音任务尚未结束');
+  const rejected = await client.callTool({ name: 'clapgrid_submit_export', arguments: {} });
+  expect(rejected.isError).toBe(true);
+  expect(JSON.stringify(rejected.content)).toContain('配音任务尚未结束');
+  expect(await queryExports(url)).toEqual(exports);
+
+  finish();
+  await speechState(() => querySpeech(url), secondId, 'succeeded');
+  await expect.poll(async () => (await queryStatus(url)).taskLocked).toBe(false);
+  expect(requests).toEqual([first.requestId, second.requestId]);
+  expect(await queryExports(url)).toEqual(exports);
 });
