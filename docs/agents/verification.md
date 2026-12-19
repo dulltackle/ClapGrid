@@ -25,7 +25,7 @@ npm run check                                  # 类型检查、两套原生测�
 
 本地缓存版本不符时测试会停止，保留共享缓存。可将 `PLAYWRIGHT_BROWSERS_PATH` 指向新的空目录后重试。离线运行前可用 `npm exec playwright -- install --no-remove --no-shell chromium` 预装，安装和测试须使用同一缓存目录。页面渲染的 Headless Shell 和持续交互验收独立于此选择。
 
-定向样式检查使用 `npm exec vitest -- run tests/style-collisions.test.ts`。改动菜单、列顺序或布局时运行 `npm exec playwright -- test tests/layout.spec.ts tests/row-actions.spec.ts`；涉及面板与聊天之间的焦点或修改权交接时运行 `npm exec playwright -- test tests/workspace-panel.spec.ts tests/segment-draft.spec.ts`。本机全量检查按 `npm run check` 的顺序串行执行两套测试。
+定向样式检查使用 `npm exec vitest -- run tests/style-collisions.test.ts`。改动菜单、列顺序或布局时运行 `npm exec playwright -- test tests/layout.spec.ts tests/row-actions.spec.ts`；涉及面板与聊天之间的焦点或修改权交接时运行 `npm exec playwright -- test tests/workspace-panel-handoff.spec.ts tests/workspace-panel-recovery-media.spec.ts tests/segment-draft.spec.ts`。本机全量检查按 `npm run check` 的顺序串行执行两套测试。
 
 口播片段表格的编辑、勾选或拖动交互变更（如 `src/panel/segment-*`、`text-editor.tsx` 及 `app.tsx` 中的编辑状态）时，定向运行 `npm exec playwright -- test tests/editing-stability.spec.ts tests/editing.spec.ts tests/editing-selection.spec.ts tests/drag.spec.ts`。这些用例覆盖编辑切换时的逐帧布局、连点与相邻双击的保存顺序、修改权与勾选保持，以及状态刷新后的键盘焦点。本地允许未提交内容，中断后可重跑，结论限于实际执行范围；取消和未执行不能算通过。
 
