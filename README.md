@@ -70,12 +70,14 @@ npm run mcp
 npm run plugin:build
 ```
 
-| 用途 | 工具名（参数以 [`src/mcp/server.ts`](src/mcp/server.ts) 为准） |
+下表按用途列举部分工具。完整工具清单和参数见 [`src/mcp/server.ts` 中的注册定义](src/mcp/server.ts)。
+
+| 用途 | 工具示例 |
 | --- | --- |
-| 项目与片段 | `clapgrid_status`、`clapgrid_query_segments`、`clapgrid_modify`、`clapgrid_process_segments` |
-| 画面 | `clapgrid_import_material`、`clapgrid_import_video`、`clapgrid_visual_context`、`clapgrid_import_page`、`clapgrid_check_page`、`clapgrid_page_frames`、`clapgrid_contact_sheet`、`clapgrid_import_subtitle`、`clapgrid_preview_segment`、`clapgrid_visual_previews` |
-| 配音 | `clapgrid_set_voice`、`clapgrid_submit_speech`、`clapgrid_submit_speech_batch`、`clapgrid_speech_status` |
-| 导出 | `clapgrid_export_settings`、`clapgrid_set_export_settings`、`clapgrid_submit_export`、`clapgrid_export_status`、`clapgrid_cancel_export` |
+| 项目与片段 | `clapgrid_status`、`clapgrid_modify` |
+| 画面 | `clapgrid_import_material`、`clapgrid_preview_segment` |
+| 配音 | `clapgrid_set_voice`、`clapgrid_submit_speech` |
+| 导出 | `clapgrid_submit_export`、`clapgrid_export_status` |
 | 打开与诊断 | `clapgrid_prepare_panel`、`clapgrid_host_context` |
 
 业务规则见[修改权与任务锁](docs/product-contract.md#修改权与任务锁)和[表格与业务 MCP 的反馈](docs/product-contract.md#表格与业务-mcp-的反馈)。
