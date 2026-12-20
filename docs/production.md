@@ -10,29 +10,14 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
 
 ## 清单字段
 
-`check`、`impact`、`evidence`、`pack`、`verify-package` 都校验基础清单结构。表中单列结构校验以外的用途。`init` 和 `refs` 的业务输入是 `video.md`，所有命令共用的报告路径保护也会读取清单中的文件引用。
+先按[基础清单和制作卡示例](#清单与制作卡)填写，必填项与取值范围见[结构校验](../scripts/production/schema.mjs)。按任务补充信息。
 
-| 字段 | 读取命令与用途 | 含义与详细说明 |
-| --- | --- | --- |
-| `schemaVersion` | 基础结构校验 | 固定为 `1`。见[清单示例](#清单与制作卡)。 |
-| `project` | `check`、`impact` | 项目媒体参数。`width`、`height`、`fps` 用于媒体核对与渲染参数比较。见[清单示例](#清单与制作卡)及[渲染参数基线](production-impact.md#渲染参数基线)。 |
-| `project.audio.maxNormalizedError` | `check` | 可选的配音样本比较容差，位于可选的 `project.audio` 内。见[音频检查说明](#清单与制作卡)。 |
-| `typecheck` | `check`、`pack`、`verify-package` | TypeScript 配置路径。见[类型检查说明](#清单与制作卡)及[归档成员规则](production-package.md#清单成员)。 |
-| `segments` | `check`、`impact`、`pack`、`verify-package` | 非空口播片段列表，成员字段见下方，示例见[清单与制作卡](#清单与制作卡)。 |
-| `dependencies` | `impact`、`pack`、`verify-package` | 制作依赖及渲染基线。归档命令读取节点路径以核对成员。见[制作依赖与局部重制](production-impact.md)。 |
-| `evidence` | `evidence`、`impact`、`pack`、`verify-package` | 项目内审阅记录 JSON 路径。见[制作验收证据](production-evidence.md)。 |
-| `files` | `pack`、`verify-package` | 交付包成员及其摘要、分类。见[归档成员规则](production-package.md#清单成员)。 |
-| `segments[].id` | `check`、`impact` | 唯一且稳定的口播片段身份。见[制作卡映射](#清单与制作卡)。 |
-| `segments[].name` | 基础结构校验 | 可选显示名称。见[清单示例](#清单与制作卡)。 |
-| `segments[].card` | `check`、`impact`、`pack`、`verify-package` | 制作卡路径。见[制作卡映射](#清单与制作卡)。 |
-| `segments[].source` | `check`、`impact`、`pack`、`verify-package` | 制作源文件路径。见[制作卡映射](#清单与制作卡)。 |
-| `segments[].audio` | `check`、`impact`、`pack`、`verify-package` | 实际配音文件路径。见[制作卡映射](#清单与制作卡)。 |
-| `segments[].frames` | `check`、`impact` | 口播片段帧长。见[清单示例](#清单与制作卡)及[渲染参数基线](production-impact.md#渲染参数基线)。 |
-| `segments[].assembly` | `check`、`impact`、`pack`、`verify-package` | 无音轨装配素材路径。见[媒体检查说明](#清单与制作卡)。 |
-| `segments[].review` | `check`、`impact`、`pack`、`verify-package` | 含视频和配音音轨的审阅素材路径。见[媒体检查说明](#清单与制作卡)。 |
-| `segments[].assets` | `impact`、`pack`、`verify-package` | 可选路径数组，列出片段装配实际使用的图片等额外素材。见[依赖关系](production-impact.md#记录实际使用的关系)及[归档成员规则](production-package.md#清单成员)。 |
-| `segments[].lastFrame` | `impact`、`pack`、`verify-package` | 可选路径，指向从该片段实际装配输出取得的末帧。见[依赖关系](production-impact.md#记录实际使用的关系)及[归档成员规则](production-package.md#清单成员)。 |
-| `segments[].transitions` | `impact`、`pack`、`verify-package` | 可选路径数组，列出该片段装配实际消费的转场输出。见[依赖关系](production-impact.md#记录实际使用的关系)及[归档成员规则](production-package.md#清单成员)。 |
+- `check` 核对制作源、配音和媒体。尺寸、帧率与各片段帧长也用于[比较渲染参数](production-impact.md#渲染参数基线)。
+- [`impact`](production-impact.md) 读取 `dependencies` 核对实际依赖。片段可用 `assets` 列出装配使用的额外素材，用 `lastFrame` 指向从实际装配输出提取的末帧，用 `transitions` 列出装配消费的转场输出。
+- [`evidence`](production-evidence.md) 通过 `evidence` 路径读取项目内审阅记录。
+- [`pack` 与 `verify-package`](production-package.md#清单成员) 按 `files` 核对交付成员。作者须列入实际引用的文件，包括上述可选素材。
+
+所有命令都按[项目文件引用](../scripts/production/project-file-references.mjs)防止报告覆盖原件，包括以 `video.md` 为输入的 `init` 和 `refs`。保护范围还包括历史引用，不能直接用作入包清单。
 
 ## 清单与制作卡
 
@@ -67,7 +52,7 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
 }
 ```
 
-`typecheck` 指向项目的 TypeScript 配置，制作源须进入编译范围，项目配置不能用 `noCheck` 绕过检查。配音为纯音轨，装配素材为无音轨视频，审阅素材含一条视频与一条音轨。审阅音频与源配音按样本比较，默认最大归一化误差 0.05；有明确编码容差时可指定 `project.audio.maxNormalizedError`（0 到 0.1），该设置不允许任意重新对齐音频。
+`typecheck` 指向项目的 TypeScript 配置，制作源须进入编译范围，不能用 `noCheck` 绕过检查。配音为纯音轨，装配素材为无音轨视频，审阅素材含一条视频与一条音轨。审阅音频与源配音按样本比较，`project.audio.maxNormalizedError` 仅用于明确的编码容差，不能用来重新对齐音频。
 
 ## 检查边界
 

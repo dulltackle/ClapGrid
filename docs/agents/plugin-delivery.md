@@ -31,6 +31,18 @@ schema 2 保留完整包身份，额外标识运行时、面板资源及协议�
 5. 重新调用实际 `clapgrid_host_context` 和 `clapgrid_status`，在实际 Codex 面板中观察表格并采集浏览器证据，核对目标构建、安装包、MCP、服务及面板指纹，以及工作空间、服务实例。保存本次实际观察后运行 `npm run plugin:verify -- --build <构建包> --installed <安装包> --workspace <工作空间> --service-url <服务根地址> --mcp-evidence <宿主证据> --panel-evidence <面板证据>`。按[证据格式](#证据格式)检查来源和有效期，并核对各方身份一致。
 6. 最终报告分别列出源码提交／合并状态、本机安装版本、实际宿主验证结果。仅第 5 步退出 0 才称“已更新可用”；其余状态报告尚未完成的具体环节和恢复位置。
 
+## 构建身份诊断
+
+磁盘更新后，旧进程仍报告加载时的身份。用[诊断命令](../../scripts/diagnose-identity.mjs)比较构建包、安装包、实际宿主和现存服务。磁盘包由 [readPluginIdentity](../../scripts/plugin-identity.mjs) 重新计算指纹并核对入口，不能只读清单或比较版本号、提交和路径。指纹只用于核对内容，不能认证发布者。
+
+```sh
+npm run diagnose:identity -- --build dist/plugin/clapgrid \
+  --installed /明确的安装目录 --mcp-evidence /临时目录/host-evidence.json \
+  --workspace /当前工作空间 --service-url http://127.0.0.1:现存端口
+```
+
+默认退出码 0 只表示诊断完成。逐项查看状态，缺少基准或证据时不能判定一致。按 `nextSteps` 先核对安装包，再按需重载宿主、重采证据。确认工作空间没有运行任务后，再决定是否重启服务。正式验收仍按[完整插件更新](#完整插件更新)执行。
+
 ## 证据格式
 
 “宿主证据”和“面板证据”是本机插件交付的流程术语。证据有效期为 5 分钟，`observedAt` 使用实际采集时间。过期或来自未来的证据判为 `unknown`。来源是采集者的声明，证据只证明采集时刻。需要核对重载时，分别保存重载前后的实际调用原件和汇总结果。
