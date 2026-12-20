@@ -28,7 +28,9 @@ main 的 GitHub 分支保护要求通过 PR 合并，`check` 与 `process-trace`
 
 ## 测试镜像
 
-[Dockerfile](../../scripts/ci/test-image/Dockerfile) 以固定摘要的 Ubuntu 24.04 Playwright 官方镜像为基础，加入 Node、FFmpeg/ffprobe、Fontconfig、Noto CJK 与 strace。Playwright 基础镜像版本与 `package-lock.json` 中的 `playwright-core` 一致，Node 版本与 `.node-version` 一致。
+[Dockerfile](../../scripts/ci/test-image/Dockerfile) 固定 Ubuntu 24.04 的 Linux amd64 镜像摘要。构建时先通过 Ubuntu 签名源安装证书和下载工具，校验 Node.js 归档摘要，版本与 `.node-version` 保持一致。再用锁文件安装的 `playwright-core` 执行 `install-deps chromium`，只安装 Chromium 所需的浏览器系统依赖。镜像另含 FFmpeg/ffprobe、字幕渲染库、Fontconfig、Noto CJK、strace 及 CI 工具。Ubuntu 软件包随软件源更新，发布验收日志用 `dpkg-query -W` 记录实际版本。
+
+面板 Chromium 和页面渲染用的 Headless Shell 独立安装。构建时在同一层用硬链接合并内容相同的同名资源，保留各自的路径。Node.js 头文件也在安装层内去重。
 
 同一浏览器修订号可能对应不同补丁。构建时通过 BuildKit 的 `playwright-core` 命名上下文传入锁文件安装的 `node_modules/playwright-core`，面板 Chromium 的完整版本号只取自其中的 `browsers.json`。镜像构建和 Playwright 分片运行前都执行[同一检查](../../scripts/ci/test-image/panel-chromium.ts)。版本不符时仅在容器内重新安装并试启动，仍不符则失败。实际版本见 `environment.log`。页面渲染另行严格核对 Chromium Headless Shell 的完整版本号。
 
@@ -36,4 +38,14 @@ main 的 GitHub 分支保护要求通过 PR 合并，`check` 与 `process-trace`
 
 构建时通过 BuildKit 的 `business` 命名上下文挂载 [page-browser.ts](../../src/business/page-browser.ts)，从中读取 Headless Shell 的版本与修订号。升级时同步维护 Dockerfile 的归档摘要及独立 Linux 安装脚本的版本和各架构摘要。[发布和消费共用的检查](../../scripts/ci/test-image/check-page-browser.ts)按渲染进程的规则选择文件。选中路径和真实路径都必须指向 `/ms-playwright` 下预定的修订号与架构。核对 `--version` 后显式启动该文件，核对 `browser.version()` 并关闭。失败时检查日志中的路径、版本和失败阶段，禁止补装或回退。详见 [ADR0031](../adr/0031-ci-page-browser.md)。
 
-将镜像定义推到仓库内 `ci-image/` 分支以构建，或从 `main` 手动运行[镜像发布工作流](../../.github/workflows/test-image.yml)。安装锁定依赖后，源码和依赖只在验收时临时挂载。普通用户在 `--network=none` 容器中检查媒体工具、字体和两种浏览器，运行[正式包测试](../../tests/page-package.test.ts)，通过回环服务生成片段合成预览并核对视频像素。仅独立的 strace 检查容器授予 `SYS_PTRACE`。全部通过才推送同一候选镜像。用运行摘要给出的 `ghcr.io/…@sha256:…` 同步替换 Vitest、Playwright 和进程追踪的三处引用。最后在 PR 的同一候选提交确认 `check` 与 `process-trace` 均通过。PR 本身不构建或写入注册表。
+### 发布与切换
+
+维护者主动选择基础镜像摘要、Node.js 版本及归档摘要，按需更新锁文件或页面浏览器声明。上游发布不会自动切换作业使用的镜像。将镜像定义推到仓库内 `ci-image/` 分支以构建，或从 `main` 手动运行[镜像发布工作流](../../.github/workflows/test-image.yml)。
+
+验收时临时挂载完整源码和锁定依赖。普通用户在 `--network=none` 容器中检查媒体工具、字体和两种浏览器，运行[正式包测试](../../tests/page-package.test.ts)，通过回环服务生成片段合成预览并核对视频像素。仅独立的 strace 检查容器授予 `SYS_PTRACE`。全部通过才推送同一候选镜像。PR 本身不构建或写入注册表。
+
+普通升级通过以上功能验收后，在 PR 中用独立提交将运行摘要给出的 `ghcr.io/…@sha256:…` 同步写入 Vitest、Playwright 和进程追踪的三处引用。合并前在同一 PR 候选提交确认 `check` 与 `process-trace` 均通过。更换基础镜像、拆分镜像或专门优化性能时，切换前另做同一提交的专项对照，分别报告主检查等待及 Runner 总占用。
+
+### 恢复
+
+保留上一份已验证的镜像。发生回归时，先确认旧摘要仍能拉取且兼容当前源码。兼容时通过修复 PR 同步切回三处摘要，重新通过两项必需检查，再单独修复和发布新镜像。旧镜像不可用或不兼容时，直接修复并重新走发布与切换流程。

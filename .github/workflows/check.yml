@@ -50,7 +50,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/dulltackle/clapgrid-ci@sha256:313b8cea7c2912a1fc42f0118be38fac57492223e303cc0fc827f5f76dcc3733
+      image: ghcr.io/dulltackle/clapgrid-ci@sha256:cda500d3adb680e0798e28595274d96d61f6acc45d78a9b6d07bc631a147685d
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -97,7 +97,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/dulltackle/clapgrid-ci@sha256:313b8cea7c2912a1fc42f0118be38fac57492223e303cc0fc827f5f76dcc3733
+      image: ghcr.io/dulltackle/clapgrid-ci@sha256:cda500d3adb680e0798e28595274d96d61f6acc45d78a9b6d07bc631a147685d
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
