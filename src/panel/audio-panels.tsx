@@ -12,8 +12,8 @@ export function AudioHistoryPanel({ segmentId, order, speech, check, onClose, re
   const canRetry = tasks[0]?.state === 'failed' || tasks[0]?.state === 'unknown';
   return <DetailPanel label="保留音频" title="配音详情与保留音频" description={`${order ? `片段 ${order} · ` : ''}任务和音频均按时间从新到旧排列。`} onClose={onClose} restoreFocus={restoreFocus} restoreWithinLayer
     footer={canRetry && <>
-      {retryReason && <span className="mr-auto min-w-0 flex-1 max-h-[20dvh] overflow-y-auto text-xs text-muted-foreground">{retryReason}</span>}
-      <Button disabled={!!retryReason} title={retryReason} onClick={event => retry(event.currentTarget)}>重试配音</Button>
+      {retryReason && <span id="retry-reason" className="mr-auto min-w-0 flex-1 max-h-[20dvh] overflow-y-auto text-xs text-muted-foreground">{retryReason}</span>}
+      <Button disabled={!!retryReason} title={retryReason} aria-describedby={retryReason ? 'retry-reason' : undefined} onClick={event => retry(event.currentTarget)}>重试配音</Button>
     </>}>
     <div className="space-y-4">
       {check && <p role="status">配音{check}</p>}

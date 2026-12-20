@@ -122,7 +122,9 @@ test('外部真实修改权动态禁用确认并把焦点移到取消，解除�
   const edit = await beginEdit(project.url);
   try {
     await expect(confirm).toBeDisabled(); await expect(dialog(page).getByRole('button', { name: '取消', exact: true })).toBeFocused();
-    await expect(confirm).toHaveCSS('opacity', '0.5');
+    await expect(confirm).toHaveCSS('opacity', '1');
+    await expect(confirm).toHaveAccessibleDescription(/其他面板正在编辑/);
+    await expect(confirm).toHaveCSS('color', panelTheme.color.secondary);
     await page.keyboard.press('Enter'); await expect(dialog(page)).toHaveCount(0);
     expect((await project.status()).snapshot.segments).toHaveLength(1);
   } finally { await edit.close(); }

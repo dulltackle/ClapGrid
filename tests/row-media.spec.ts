@@ -112,7 +112,7 @@ test('结果未知错误可点击查看，重试提示可能计费且取消不�
   await expect(page.getByRole('dialog', { name: '配音详情与保留音频', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '结果未知，查看错误说明' })).toBeFocused();
   await page.getByRole('button', { name: '任务详情' }).click();
-  const tasks = page.getByRole('dialog', { name: '任务记录' });
+  const tasks = page.getByRole('dialog', { name: '任务详情' });
   const retry = tasks.getByRole('button', { name: '重试配音' });
   await expect(tasks.getByRole('region', { name: '待处理问题' })).toContainText('可能已计费');
   await retry.press('Enter');

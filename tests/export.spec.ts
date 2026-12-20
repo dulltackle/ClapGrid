@@ -14,26 +14,28 @@ for (const viewport of [{ width: 1600, height: 1000 }, { width: 420, height: 360
   await page.getByRole('button', { name: '导出全片', exact: true }).click();
   const errors = page.locator('footer'); await expect(errors).toContainText('本例导出被拒绝');
   await page.route('**/api/exports', route => route.fulfill({ status: 500, json: { error: '查询失败' } }));
+  await expect(page.getByRole('button', { name: '导出全片' })).toHaveAccessibleDescription(/查找与勾选不改变范围.*读取导出任务失败/);
+  await expect(page.getByRole('button', { name: '新增口播片段' })).toBeEnabled();
   await page.route('**/api/status', route => route.fulfill({ status: 500, json: { error: '断线' } }));
   await expect(errors).toContainText('读取导出任务失败'); await expect(errors).toContainText('服务连接失败');
   await page.unroute('**/api/exports'); await page.unroute('**/api/status');
   await expect(errors).not.toContainText('读取导出任务失败'); await expect(errors).not.toContainText('服务连接失败');
   await expect(errors).toContainText('本例导出被拒绝');
-  await page.getByRole('button', { name: '更多', exact: true }).click(); await page.getByRole('button', { name: '任务记录', exact: true }).click();
-  await page.getByRole('button', { name: '关闭任务记录', exact: true }).click(); await expect(errors).toContainText('本例导出被拒绝');
+  await page.getByRole('button', { name: '任务详情', exact: true }).click();
+  await page.getByRole('button', { name: '关闭任务详情', exact: true }).click(); await expect(errors).toContainText('本例导出被拒绝');
   await page.unroute('**/api/exports/submit'); await page.getByRole('button', { name: '导出全片', exact: true }).click();
   await expect(errors).not.toContainText('本例导出被拒绝');
   await expect.poll(async () => (await queryExports(project.url)).tasks[0]?.state).toBe('failed');
   expect(requests).toEqual([{}]);
   const task = (await queryExports(project.url)).tasks[0]!;
   expect(task.issues.filter(issue => issue.segmentId).map(issue => issue.segmentId)).toContain((await project.status()).snapshot.segments[1]!.id);
-  await page.getByRole('button', { name: '更多', exact: true }).click(); await page.getByRole('button', { name: '任务记录', exact: true }).click();
-  const tasks = page.getByRole('dialog', { name: '任务记录' });
+  await page.getByRole('button', { name: '任务详情', exact: true }).click();
+  const tasks = page.getByRole('dialog', { name: '任务详情' });
   await expect(tasks.getByRole('region', { name: '待处理问题' })).toContainText('导出失败');
   await expect(tasks).not.toContainText(task.id);
 });
 
-test('真实成片的兼容预览在 Chrome 播放，下载原片一致，关闭任务记录后恢复键盘焦点', async ({ page, project, mediaFiles }, testInfo) => {
+test('真实成片的兼容预览在 Chrome 播放，下载原片一致，关闭任务详情后恢复键盘焦点', async ({ page, project, mediaFiles }, testInfo) => {
   test.slow();
   const [id] = await project.seed(['真实成片']); const { asset } = await codexClient(project.url).importVideo(mediaFiles.video);
   await project.modify({ changes: [{ kind: 'video', expected: (await project.status()).snapshot.segments[0]!, assetId: asset.id, start: 1 }] });
@@ -46,9 +48,8 @@ test('真实成片的兼容预览在 Chrome 播放，下载原片一致，关闭
   await page.goto(project.url); await page.getByRole('button', { name: '导出全片', exact: true }).click();
   await expect.poll(async () => (await queryExports(project.url)).tasks[0]?.state, { timeout: 30000 }).toBe('succeeded');
   const task = (await queryExports(project.url)).tasks[0]!; expect(task.output).toBeTruthy();
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('button', { name: '任务记录', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '任务记录', exact: true });
+  await page.getByRole('button', { name: '任务详情', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '任务详情', exact: true });
   await dialog.locator('summary').filter({ hasText: '导出成功' }).click();
   const open = page.getByRole('link', { name: '打开成片', exact: true }); const download = page.getByRole('link', { name: '下载 MP4 原片', exact: true });
   await expect(dialog).not.toContainText(task.id);
@@ -74,7 +75,7 @@ test('真实成片的兼容预览在 Chrome 播放，下载原片一致，关闭
   expect(createHash('sha256').update(actual).digest('hex')).toBe(createHash('sha256').update(expected).digest('hex'));
   await expect(dialog.getByRole('button', { name: '连接诊断' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: '更多', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: '任务详情', exact: true })).toBeFocused();
 });
 
 test('只有成功的全片导出任务显示成片响度，并区分全片和片段警告', async ({ page, project }) => {
@@ -89,9 +90,8 @@ test('只有成功的全片导出任务显示成片响度，并区分全片和�
     { ...base, id: '预览', current: true, preview: { segmentId: '预览片段', input: '' } },
   ] } }));
   await page.goto(project.url);
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('button', { name: '任务记录', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '任务记录', exact: true });
+  await page.getByRole('button', { name: '任务详情', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '任务详情', exact: true });
   const completed = dialog.getByRole('region', { name: '已完成成片' });
   const current = completed.locator('details').first();
   const legacy = completed.locator('details').last();
@@ -137,8 +137,7 @@ test('已打开的片段合成预览被替换后，面板显示文件已清理',
   await expect(player.locator('video')).toHaveCount(0);
   await testInfo.attach('文件已清理', { body: await player.screenshot(), contentType: 'image/png' });
   await player.getByRole('button', { name: '关闭预览' }).click();
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('button', { name: '任务记录', exact: true }).click();
+  await page.getByRole('button', { name: '任务详情', exact: true }).click();
   const history = page.getByRole('region', { name: '已完成片段合成' });
   const cleaned = history.getByRole('article').filter({ hasText: '文件已清理' });
   await expect(cleaned.getByRole('heading')).toContainText('待更新');
@@ -151,6 +150,59 @@ test('已打开的片段合成预览被替换后，面板显示文件已清理',
   await expect(cleaned.getByRole('heading')).toContainText('待更新');
 });
 
+test('全片导出和片段合成预览持锁至收尾或清理结束，断线隐藏进度', async ({ page, project }) => {
+  const [segmentId] = await project.seed(['审阅中']);
+  let state = 'rendering';
+  let completed = 1;
+  let preview = false;
+  let locked = true;
+  let owner: 'codex' | 'user' | undefined;
+  const status = await project.status();
+  await page.route('**/api/status', route => route.fulfill({ json: { ...status, taskLocked: locked, modification: owner ? { owner } : null } }));
+  for (const isPreview of [false, true]) {
+    await page.route(isPreview ? '**/api/visual-previews' : '**/api/exports', route => route.fulfill({ json: {
+      locked, tasks: locked && preview === isPreview ? [{
+        id: '制作', state, renderedCaches: state === 'succeeded' ? {} : undefined, completed, total: preview ? 1 : 2, createdAt: new Date().toISOString(), message: state, issues: [], warnings: [],
+        preview: preview ? { segmentId, input: '' } : undefined,
+      }] : [],
+    } }));
+  }
+  await page.goto(project.url);
+  const notice = page.locator('header').getByRole('status');
+  const add = page.getByRole('button', { name: '新增口播片段' });
+  await expect(notice).toContainText('全片导出中，已渲染 1/2');
+  await expect(add).toBeDisabled();
+  completed = 2;
+  await expect(notice).toContainText('全片导出正在收尾');
+  await expect(add).toBeDisabled();
+  state = 'succeeded';
+  await page.getByRole('button', { name: '任务详情' }).click();
+  const tasks = page.getByRole('dialog', { name: '任务详情' });
+  await expect(tasks.getByRole('button', { name: '取消导出' })).toHaveCount(0);
+  await expect(tasks.getByRole('region', { name: '进行中' })).toContainText('全片导出正在收尾');
+  await page.keyboard.press('Escape');
+  await page.route('**/api/status', route => route.abort(), { times: 1 });
+  await expect(notice).toContainText('服务连接已断开');
+  await expect(notice).not.toContainText('导出正在收尾');
+  preview = true;
+  state = 'rendering';
+  completed = 0;
+  await expect(notice).toContainText('片段合成预览中，已渲染 0/1');
+  state = 'cleaning';
+  await expect(notice).toContainText('片段合成预览正在清理');
+  await expect(add).toBeDisabled();
+  locked = false;
+  owner = 'codex';
+  await expect(notice).toContainText('Codex 正在修改');
+  await expect(add).toHaveAccessibleDescription(/Codex 正在修改/);
+  owner = 'user';
+  await expect(notice).toContainText('其他面板正在编辑');
+  await expect(add).toBeDisabled();
+  owner = undefined;
+  await expect(notice).toBeEmpty();
+  await expect(add).toBeEnabled();
+});
+
 test('取消错误跨详情和连接恢复保留，重试期间禁用并在成功后清除', async ({ page, project }) => {
   await project.seed(['A']); await panelClient(project.url).submitExport();
   await expect.poll(async () => (await queryExports(project.url)).locked).toBe(false);
@@ -160,12 +212,12 @@ test('取消错误跨详情和连接恢复保留，重试期间禁用并在成�
     await route.fulfill({ response, json: { ...body, locked: true, tasks: body.tasks.map((task: object) => ({ ...task, state: 'rendering', completed: 1, total: 2 })) } });
   });
   await page.goto(project.url); await page.getByRole('button', { name: '任务详情', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '任务记录', exact: true });
-  await expect(dialog.getByRole('region', { name: '进行中' })).toContainText('导出 1/2');
+  const dialog = page.getByRole('dialog', { name: '任务详情', exact: true });
+  await expect(dialog.getByRole('region', { name: '进行中' })).toContainText('全片导出中，已渲染 1/2');
   await page.route('**/api/exports/cancel', route => route.fulfill({ status: 500, json: { error: '本例取消导出失败' } }));
   await page.getByRole('button', { name: '取消导出', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('本例取消导出失败');
-  await page.getByRole('button', { name: '关闭任务记录', exact: true }).click();
+  await page.getByRole('button', { name: '关闭任务详情', exact: true }).click();
   await expect(page.locator('footer')).toContainText('本例取消导出失败');
   await page.route('**/api/exports', route => route.fulfill({ status: 500, json: { error: '断线' } }));
   await expect(page.locator('footer')).toContainText('读取导出任务失败');
@@ -176,7 +228,7 @@ test('取消错误跨详情和连接恢复保留，重试期间禁用并在成�
   // 恢复真实终态后仍核对错误；为重试按钮最后一次明确展示rendering状态。
   await page.route('**/api/exports', async route => {
     const response = await route.fetch(); const body = await response.json();
-    await route.fulfill({ response, json: { ...body, tasks: body.tasks.map((task: object) => ({ ...task, state: 'rendering' })) } });
+    await route.fulfill({ response, json: { ...body, locked: true, tasks: body.tasks.map((task: object) => ({ ...task, state: 'rendering' })) } });
   });
   await page.unroute('**/api/exports/cancel');
   const gate = await holdResponse(page, '/api/exports/cancel');

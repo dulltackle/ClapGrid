@@ -153,7 +153,7 @@ test('配音锁定时顶部说明持续可见，仍能键盘播放有效和旧�
   await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: stale! });
   try {
     await page.goto(project.url);
-    const status = page.getByText('片段 2 配音中，暂不能修改文案；可以继续阅读和试听', { exact: true });
+    const status = page.getByText('片段 2 配音中，暂不能新增或修改片段，可继续阅读和试听。', { exact: true });
     await expect(status).toBeVisible();
     const grid = page.getByRole('grid');
     await expect(page.locator(`[row-id="${stale}"]`).getByRole('button', { name: '试听旧配音', exact: true })).toBeVisible();

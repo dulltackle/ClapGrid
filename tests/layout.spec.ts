@@ -403,12 +403,17 @@ for(const [width,height] of [[780,579],[541,579],[420,360]])test(`五类配音�
  }
  await expect(row(page,ids[2]!).getByRole('button',{name:'生成中…',exact:true})).toBeDisabled();
  await expect(page.getByLabel('操作异常')).toHaveCount(0);
- const summary = page.getByRole('button', { name: /配音异常 1 项/ });
+ const summary = page.locator('footer').getByText(/配音异常 1 项/);
+ await expect(page.getByRole('button', { name: /配音异常/ })).toHaveCount(0);
  await expect(summary).toHaveCSS('color', panelTheme.color.error);
  const details = page.getByRole('button', { name: '任务详情' });
  expect((await summary.boundingBox())!.y).toBe((await details.boundingBox())!.y);
  await summary.click();
- await expect(page.getByRole('dialog', { name: '任务记录' })).toBeVisible();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await details.press('Enter');
+ await expect(page.getByRole('dialog', { name: '任务详情' })).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(details).toBeFocused();
  expect((await project.status()).modification).toBeNull();
 });
 

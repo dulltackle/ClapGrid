@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { querySpeech, queryVisualPreviews } from '../shared/client.js';
-import type { ExportTask, ServiceStatus, SpeechStatus, Voice } from '../shared/contracts.js';
+import { queryExports, queryStatus, querySpeech, queryVisualPreviews } from '../shared/client.js';
+import type { ExportTask, ServiceStatus, SpeechStatus, SpeechTask, Voice } from '../shared/contracts.js';
 import { previewInput, speechInputMatcher } from '../shared/review-input.js';
+import { isTaskInProgress } from './export-tasks.js';
 import { panelServiceUrl } from './service-url.js';
 
 export type Check = '正在核对' | '核对失败';
@@ -10,7 +11,7 @@ export type ReviewedSpeech = Omit<SpeechStatus, 'audio'> & {
 };
 export type ReviewedPreview = ExportTask & { check?: Check };
 
-type Read<T> = { value?: T; confirmed: number; failed?: number; failures: number };
+type Read<T> = { value?: T; confirmed: number; failed?: number; failures: number; error?: string };
 
 function useReviewQuery<T>(load: (url: string) => Promise<T>, version: RefObject<number>, accept?: (value: T, started: number) => void) {
   const [read, setRead] = useState<Read<T>>({ confirmed: -1, failures: 0 });
@@ -23,8 +24,8 @@ function useReviewQuery<T>(load: (url: string) => Promise<T>, version: RefObject
     void result.then(value => {
       accept?.(value, started);
       setRead({ value, confirmed: started, failures: 0 });
-    }, () => {
-      setRead(previous => ({ ...previous, failed: started, failures: previous.failures + 1 }));
+    }, (error: Error) => {
+      setRead(previous => ({ ...previous, error: error.message, failed: started, failures: previous.failures + 1 }));
     });
     return result;
   };
@@ -46,11 +47,11 @@ function check(read: Read<unknown>, changed = 0): Check | undefined {
 }
 
 type Changes = { speech: number; preview: number; submitted: number };
-type Project = { status?: ServiceStatus; changes: Map<string, Changes> };
+type Project = { status?: ServiceStatus; externalOwner?: 'codex' | 'user'; changes: Map<string, Changes> };
 
 export function useReviewState(disconnected: boolean) {
   const version = useRef(0);
-  const [{ status, changes }, setProject] = useState<Project>({ changes: new Map() });
+  const [{ status, changes, externalOwner }, setProject] = useState<Project>({ changes: new Map() });
   const [voiceInput, setVoiceInput] = useState<{ voice: Voice; speech: number; preview: number }>();
   const acceptVoice = (voice: Voice, started?: number) => {
     const accepted = ++version.current;
@@ -63,9 +64,21 @@ export function useReviewState(disconnected: boolean) {
   const { read: recordings, refresh: refreshSpeech, refreshAfterAction: verifyRetry } = useReviewQuery(querySpeech, version,
     (result, started) => acceptVoice(result.voice, started));
   const { read: previews } = useReviewQuery(queryVisualPreviews, version);
+  const { read: exports, refreshAfterAction: refreshExports } = useReviewQuery(queryExports, version);
+  // 断线前发出的明细查询即使迟到，也不能在重连后恢复旧进度。
+  const [connectedSince, setConnectedSince] = useState(0);
+  const wasDisconnected = useRef(false);
+  useLayoutEffect(() => {
+    if (wasDisconnected.current && !disconnected) setConnectedSince(++version.current);
+    wasDisconnected.current = disconnected;
+  }, [disconnected]);
+  const current = <T,>(read: Read<T>) => !disconnected && read.confirmed >= connectedSince && !read.failures ? read.value : undefined;
 
   // 查询以发起时刻为准。即使连续保存后输入又相同，之前的响应也不能重新确认产物。
-  const setStatus = (next: ServiceStatus) => {
+  const [submission, setSubmission] = useState<{ task: SpeechTask | ExportTask; version: number }>();
+  const pollStatus = async () => ({ started: version.current, next: await queryStatus(panelServiceUrl()) });
+  const setStatus = (next: ServiceStatus, started?: number) => {
+    if (started !== undefined && !next.taskLocked) setSubmission(previous => previous && previous.version > started ? previous : undefined);
     const accepted = ++version.current;
     setProject(previous => {
       const before = previous.status?.snapshot;
@@ -82,12 +95,15 @@ export function useReviewState(disconnected: boolean) {
           preview: before && (settingsChanged || JSON.stringify(prior) !== JSON.stringify(segment)) ? accepted : last?.preview ?? 0,
         });
       }
-      return { status: next, changes };
+      return { status: next, changes, externalOwner: started !== undefined ? next.modification?.owner : undefined };
     });
   };
 
-  const acceptSubmission = (id: string) => {
+  const acceptSubmission = (task: SpeechTask | ExportTask) => {
     const submitted = ++version.current;
+    if (task.state === 'accepted' || task.state === 'running' || task.state === 'cleaning') setSubmission({ task, version: submitted });
+    if (!('requestId' in task)) return;
+    const id = task.segmentId;
     setProject(previous => {
       const prior = previous.changes.get(id);
       if (!prior) return previous;
@@ -127,6 +143,19 @@ export function useReviewState(disconnected: boolean) {
   useLayoutEffect(() => {
     if (!disconnected) lastConnected.current = review;
   }, [review, disconnected]);
-  return { ...(disconnected ? lastConnected.current : review), status, setStatus, acceptVoice, acceptSubmission, verifyRetry,
+  // 提交回执早于轮询。只有提交后发出的明细查询或项目解锁确认能取代它。
+  const submitted = submission && submission.version >= connectedSince &&
+    ('requestId' in submission.task ? recordings : submission.task.preview ? previews : exports).confirmed < submission.version
+    ? submission.task : undefined;
+  const visible = disconnected ? lastConnected.current : review;
+  const staleSpeech = disconnected || recordings.confirmed < connectedSince;
+  const stalePreviews = disconnected || previews.confirmed < connectedSince;
+  const speech = visible.speech;
+  return { ...visible, status, pollStatus, setStatus, externalOwner, acceptVoice, acceptSubmission, verifyRetry,
+    speech: staleSpeech && speech ? { ...speech, tasks: speech.tasks.filter(task => task.state !== 'accepted' && task.state !== 'running') } : speech,
+    recordingCheck: staleSpeech ? () => check(recordings, connectedSince) ?? '正在核对' as const : visible.recordingCheck,
+    visualPreviews: stalePreviews ? visible.visualPreviews.filter(task => !isTaskInProgress(task)) : visible.visualPreviews,
+    taskReports: { submitted, speech: current(recordings), exports: current(exports), previews: current(previews) },
+    exportTasks: exports.value?.tasks ?? [], exportError: exports.error ?? '', refreshExports,
     speechFailed: !disconnected && recordings.failures >= 2, previewFailed: !disconnected && previews.failures >= 2 };
 }

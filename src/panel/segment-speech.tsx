@@ -64,8 +64,8 @@ function Seek({ player, recording }: { player: Playback['player']; recording: Re
 }
 
 /** 配音状态、试听和更多操作均在配音列；播放进度保留在当前行。 */
-export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playing, listening, player, stop, listen, generate, history, editPause }: Playback & {
-  data?: Segment; actionsFor: (segment: Segment) => SegmentActions; segmentEditingBusy?: boolean;
+export function SegmentSpeechCell({ data, actionsFor, description, playing, listening, player, stop, listen, generate, history, editPause }: Playback & {
+  data?: Segment; actionsFor: (segment: Segment) => SegmentActions; description?: string;
   generate: (id: string, trigger: HTMLElement) => void; history: (id: string, trigger: HTMLElement) => void;
   editPause: (segment: Segment, trigger: HTMLElement) => void;
 }) {
@@ -108,9 +108,10 @@ export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playin
       className={`gap-1.5 px-2 shadow-none [&_span]:pointer-events-none max-[721px]:gap-0.5 max-[721px]:has-[>svg]:px-1 max-[400px]:w-8 max-[481px]:text-xs disabled:pointer-events-auto
         ${active ? 'size-8 p-0 has-[>svg]:px-0' : ''} ${recording && !active ? 'min-[400px]:max-[481px]:has-[>svg]:px-0' : ''} ${initial ? 'min-[320px]:rounded-r-none max-[320px]:rounded-b-none' : ''}
         ${problem ? 'border-destructive/25 bg-error-surface text-destructive hover:bg-error-surface hover:text-destructive'
-        : pending ? 'text-running disabled:opacity-100'
-        : audio ? 'border-warning/25 bg-warning-surface text-warning hover:bg-warning-surface hover:text-warning' : ''} ${segmentEditingBusy && generateAction.reason !== '请先填写文案' ? 'disabled:opacity-100' : ''}`}
+        : pending ? 'disabled:text-running!'
+        : audio ? 'border-warning/25 bg-warning-surface text-warning hover:bg-warning-surface hover:text-warning' : ''}`}
       aria-label={problem ? `${label}，查看错误说明` : label}
+      aria-describedby={problem ? undefined : description}
       aria-haspopup={problem ? 'dialog' : undefined}
       title={problem ? '查看错误说明' : generateAction.reason || (audio ? '文案或声音设置已变化，点击重新生成' : label)}
       disabled={pending || (!problem && !generateAction.enabled)}
@@ -124,8 +125,8 @@ export function SegmentSpeechCell({ data, actionsFor, segmentEditingBusy, playin
     <DropdownMenu modal={false} onOpenChange={open => { if (open) handoff.current = false; }}>
       <DropdownMenuTrigger asChild><Button ref={menu} variant="ghost" size="icon-sm" className={`text-muted-foreground aria-expanded:bg-row-selected aria-expanded:text-primary ${initial ? 'border border-input bg-background min-[320px]:rounded-l-none min-[320px]:border-l-0 max-[320px]:rounded-t-none max-[320px]:border-t-0' : ''}`} title="配音更多操作" data-speech-more data-row-entry="speech-menu" aria-label={`片段 ${data.order} 配音更多操作`}><ChevronDownIcon aria-hidden /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" aria-label={`片段 ${data.order} 配音操作`} onCloseAutoFocus={event => { if (handoff.current) event.preventDefault(); }} onClick={event => event.stopPropagation()}>
-        <DropdownMenuItem data-speech-generate aria-label="重新生成" aria-description={generateAction.reason || undefined} disabled={!generateAction.enabled} title={generateAction.reason} onSelect={() => { if (menu.current) { handoff.current = latest?.state === 'unknown'; generate(data.id, menu.current); } }}><ReloadIcon aria-hidden />重新生成{generateAction.reason && <span className="text-xs"> · {generateAction.reason}</span>}</DropdownMenuItem>
-        <DropdownMenuItem aria-description={pause.reason || undefined} disabled={!pause.enabled} title={pause.reason} onSelect={() => { if (menu.current) { handoff.current = true; editPause(data, menu.current); } }}><TimerIcon aria-hidden />开口前停顿…</DropdownMenuItem>
+        <DropdownMenuItem data-speech-generate aria-label="重新生成" aria-describedby={description} aria-description={generateAction.reason || undefined} disabled={!generateAction.enabled} title={generateAction.reason} onSelect={() => { if (menu.current) { handoff.current = latest?.state === 'unknown'; generate(data.id, menu.current); } }}><ReloadIcon aria-hidden />重新生成{generateAction.reason && <span className="text-xs"> · {generateAction.reason}</span>}</DropdownMenuItem>
+        <DropdownMenuItem aria-describedby={description} aria-description={pause.reason || undefined} disabled={!pause.enabled} title={pause.reason} onSelect={() => { if (menu.current) { handoff.current = true; editPause(data, menu.current); } }}><TimerIcon aria-hidden />开口前停顿…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => { if (menu.current) { handoff.current = true; history(data.id, menu.current); } }}><CounterClockwiseClockIcon aria-hidden />配音记录与保留音频</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

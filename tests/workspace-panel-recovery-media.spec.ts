@@ -5,6 +5,33 @@ import { codexClient, panelClient, modifyBatch, queryExports, querySpeech, query
 import { defaultVoice } from '../src/shared/contracts.js';
 import { holdResponse } from './helpers/response-gate.js';
 
+test('Codex 发起配音时原面板保留阅读位置和焦点，结束后恢复新增', async ({ page, boundProject, speechControl, callTool }) => {
+  const { url } = boundProject;
+  await modifyBatch(url, { changes: Array.from({ length: 40 }, (_, index) => ({ kind: 'add', text: '测试文案' + index })) });
+  const segmentId = (await queryStatus(url)).snapshot.segments[0]!.id;
+  await page.goto(url);
+  const add = page.getByRole('button', { name: '新增口播片段' });
+  await expect(add).toBeEnabled();
+  const viewport = page.locator('.ag-grid-viewport');
+  await viewport.evaluate(node => { node.scrollTop = 500; });
+  const cell = page.locator('[row-index="12"] [col-id="text"]');
+  await cell.focus();
+  const before = await viewport.evaluate(node => node.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  speechControl.mode = 'pending';
+  try {
+    const result = await callTool('clapgrid_submit_speech', { requestId: randomUUID(), segmentId });
+    expect(result.isError).not.toBe(true);
+    await expect(add).toHaveAccessibleDescription(/片段 1 配音中，暂不能新增或修改片段/);
+    await expect(page.getByRole('button', { name: '导出全片' })).toBeDisabled();
+    await expect(cell).toBeFocused();
+    expect(await viewport.evaluate(node => node.scrollTop)).toBe(before);
+  } finally { speechControl.release(); }
+  await expect(add).toBeEnabled();
+  await expect(cell).toBeFocused();
+  expect(await viewport.evaluate(node => node.scrollTop)).toBe(before);
+});
+
 test('失败保留草稿可恢复，等待超时或取消后不会启动配音', async ({ page, context, boundProject, speechControl, callTool }, testInfo) => {
   const { url } = boundProject;
   await modifyBatch(url, { changes: [{ kind: 'add', text: '原文' }] });

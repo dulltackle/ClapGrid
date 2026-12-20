@@ -17,7 +17,9 @@ for (const entry of ['单击', 'Enter', 'F2']) test(`${entry}后无需等修改�
     await page.keyboard.type(' first');
     await input.press('Shift+ArrowLeft');
     await expect(page.getByText('正在取得修改权', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '导出全片' })).toHaveAccessibleDescription(/查找与勾选不改变范围.*正在取得修改权/);
     expect(writes.calls).toBe(0);
+    await expect(page.locator('header').getByRole('status')).toBeEmpty();
     grant.release();
     await expect(page.getByText('正在取得修改权', { exact: true })).toHaveCount(0);
     await expect(input).toBeFocused();
@@ -26,6 +28,7 @@ for (const entry of ['单击', 'Enter', 'F2']) test(`${entry}后无需等修改�
     expect(writes.calls).toBe(0);
     await input.press('Alt+Enter');
     await writes.received;
+    await expect(page.locator('header').getByRole('status')).toBeEmpty();
     writes.release();
     await expect(page.getByText('保存中…', { exact: true })).toHaveCount(0);
     expect(await input.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([6, 7]);
@@ -243,6 +246,8 @@ for (const confirm of [true, false]) test(`选词时申请被拒仍可${confirm 
     await expect(input).toBeFocused();
     await cdp.send('Input.imeSetComposition', { text: 'shou', selectionStart: 4, selectionEnd: 4 });
     await expect(input).toHaveValue('Ashou');
+    await expect(page.locator('footer')).toContainText('正在输入法选词');
+    await expect(page.locator('header').getByRole('status')).toBeEmpty();
     for (const key of ['Enter', 'Escape']) await input.dispatchEvent('keydown', { key, bubbles: true });
     await expect(input).toBeFocused();
     const busy = await beginEdit(project.url);
@@ -304,12 +309,12 @@ for (const blocker of ['占用', '任务锁', '断线'] as const) test(`已知${
         const response = await route.fetch();
         await route.fulfill({ response, json: { ...await response.json(), taskLocked: true } });
       });
-      await expect(script).toHaveAttribute('title', /项目已锁定/);
+      await expect(script).toHaveAttribute('title', /制作任务进行中，暂不能新增或修改片段/);
     } else if (blocker === '断线') {
       await expect(script).not.toHaveAttribute('aria-disabled');
       await page.route('**/api/status', route => route.abort());
-      await expect(script).toHaveAttribute('title', '服务连接已断开');
-    } else await expect(script).toHaveAttribute('title', '用户正在编辑');
+      await expect(script).toHaveAttribute('title', /服务连接已断开/);
+    } else await expect(script).toHaveAttribute('title', /其他面板正在编辑项目/);
     await expect(script).toHaveAttribute('aria-disabled', 'true');
     await script.click({ force: true });
     await cell.press('Enter'); await cell.press('F2');

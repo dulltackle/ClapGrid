@@ -41,7 +41,7 @@ test('批量录入支持快捷提交，输入法选词、空白和外部占用�
   await input.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
   const lease = await beginEdit(project.url);
   try {
-    await expect(page.getByRole('dialog').getByRole('status')).toContainText('用户正在编辑');
+    await expect(page.getByRole('dialog').getByRole('status')).toContainText('其他面板正在编辑项目');
     await input.press('Control+Enter');
     await expect(input).toHaveValue('第一句');
     expect((await project.status()).snapshot.segments).toEqual([]);

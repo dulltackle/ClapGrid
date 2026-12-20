@@ -6,8 +6,8 @@ import { panelClient, queryExportSettings } from '../shared/client.js';
 import type { ExportSettings, ExportStatus, ServiceStatus } from '../shared/contracts.js';
 import type { ProjectEditing } from './project-editing.js';
 
-type Props = { onError: (message: string) => void; restoreFocus: () => void; editing: ProjectEditing; status: ServiceStatus; onStatus: (status: ServiceStatus) => void; onClose: () => void };
-export function ExportSettingsPanel({ editing, status, onStatus, onClose, restoreFocus, onError }: Props) {
+type Props = { restriction: string; onError: (message: string) => void; restoreFocus: () => void; editing: ProjectEditing; status: ServiceStatus; onStatus: (status: ServiceStatus) => void; onClose: () => void };
+export function ExportSettingsPanel({ restriction, editing, status, onStatus, onClose, restoreFocus, onError }: Props) {
   const [details, setDetails] = useState<ExportStatus>();
   const [draft, setDraft] = useState<ExportSettings>(status.snapshot.exportSettings);
   const activity = useSyncExternalStore(editing.subscribe, editing.getState);
@@ -57,9 +57,7 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
   const close = async () => {
     if (!owns || await editing.cancel('settings')) onClose();
   };
-  const editReason = status.taskLocked ? '制作任务完成后可编辑'
-    : status.modification?.owner === 'codex' ? 'Codex 正在修改项目'
-    : activity.busy || activity.editing || status.modification ? '请先结束当前编辑' : '';
+  const editReason = restriction || (activity.busy || activity.editing ? '请先结束当前编辑' : '');
   const settings = owns ? draft : status.snapshot.exportSettings;
   const issues = details?.issues ?? [];
   return <DetailPanel title="全片导出设置" className="w-[560px]" closeLabel="关闭设置" closeDisabled={activity.busy} onClose={close} restoreFocus={restoreFocus}
@@ -67,7 +65,7 @@ export function ExportSettingsPanel({ editing, status, onStatus, onClose, restor
     description="下一次导出采用当前设置。修改设置不会生成配音或更改已有成片。"
     footer={<>
       <p className={`mr-auto min-w-0 flex-1 max-h-[20dvh] overflow-y-auto text-xs leading-5 ${message === '已保存' ? 'text-ok' : message.includes('失败') || message.includes('断开') ? 'text-destructive' : 'text-muted-foreground'}`} role="status">{message}</p>
-      {mode === 'view' && <Button disabled={!!editReason} onClick={() => { void edit(); }}>编辑设置</Button>}
+      {mode === 'view' && <Button disabled={!!editReason} title={editReason} aria-describedby={restriction ? 'project-restriction' : undefined} onClick={() => { void edit(); }}>编辑设置</Button>}
     </>}>
     <div className="grid grid-cols-2 gap-3 max-[360px]:grid-cols-1"
       onChangeCapture={event => { if (event.target instanceof HTMLSelectElement) focusTarget.current = event.target; }}>
