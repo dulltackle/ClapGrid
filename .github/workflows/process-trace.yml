@@ -20,7 +20,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/dulltackle/clapgrid-ci@sha256:9057c98d339c39d84719ee2d15a7930c77326d901699b0faedd3b1804796501b
+      image: ghcr.io/dulltackle/clapgrid-ci@sha256:313b8cea7c2912a1fc42f0118be38fac57492223e303cc0fc827f5f76dcc3733
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
