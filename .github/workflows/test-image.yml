@@ -40,6 +40,11 @@ jobs:
             --volume "$PWD:/workspace" --workdir /workspace "$IMAGE:$GITHUB_SHA" bash -euc '
             set -o pipefail
             test "$(id -u)" -ne 0
+            if compgen -G "/ms-playwright/firefox-*" || compgen -G "/ms-playwright/webkit-*"; then
+              echo "测试镜像中存在未使用的浏览器"
+              exit 1
+            fi
+            dpkg-query -W
             ffmpeg -version
             ffprobe -version
             fc-list :lang=zh family | grep -F "Noto Sans CJK"
