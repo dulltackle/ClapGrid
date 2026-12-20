@@ -2,55 +2,72 @@ import type { Check, ReviewedPreview } from './review-state.js';
 import { CheckCircledIcon, ExclamationTriangleIcon, ListBulletIcon, ReloadIcon } from '@radix-ui/react-icons';
 import { Button } from '@/components/ui/index.js';
 import { panelServiceUrl } from './service-url.js';
-import { useEffect, useState } from 'react';
-import { panelClient, cancelExport, queryExports, queryStatus } from '../shared/client.js';
-import type { ExportTask, ExportTasksStatus, ServiceStatus, Segment, SpeechStatus, SpeechTask } from '../shared/contracts.js';
+import { useState } from 'react';
+import { panelClient, cancelExport } from '../shared/client.js';
+import type { ExportTask, ExportTasksStatus, Segment, SpeechStatus, SpeechTask } from '../shared/contracts.js';
 
-export function useExportTasks(onStatus: (status: ServiceStatus) => void) {
-  const [exports, setExports] = useState<ExportTasksStatus>();
+export function useExportTasks(refresh: () => Promise<ExportTasksStatus>, refreshStatus: () => void, accept: (task: ExportTask) => void) {
   const [busy, setBusy] = useState(false);
   const [operationError, setOperationError] = useState('');
-  const [connectionError, setConnectionError] = useState('');
-  useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      try { const result = await queryExports(panelServiceUrl()); if (active) { setExports(result); setConnectionError(''); } }
-      catch (error) { if (active) setConnectionError((error as Error).message); }
-    };
-    void refresh(); const timer = window.setInterval(() => { void refresh(); }, 1000);
-    return () => { active = false; clearInterval(timer); };
-  }, []);
   const run = async (taskId?: string) => {
     setBusy(true); setOperationError('');
     try {
-      if (taskId) await cancelExport(panelServiceUrl(), taskId);
-      else await panelClient(panelServiceUrl()).submitExport();
-      setExports(await queryExports(panelServiceUrl()));
-      setConnectionError('');
-      onStatus(await queryStatus(panelServiceUrl()));
+      const task = taskId ? await cancelExport(panelServiceUrl(), taskId) : await panelClient(panelServiceUrl()).submitExport();
+      accept(task);
+      await refresh();
+      refreshStatus();
     } catch (error) { setOperationError(`${(error as Error).message}；请查询任务确认是否已受理，不会自动重发。`); }
     finally { setBusy(false); }
   };
-  return { exports, busy, operationError, connectionError, run };
+  return { busy, operationError, run };
 }
 
-type Progress = { label: string; task?: ExportTask };
+type Progress = { label: string; task?: ExportTask; batch?: boolean; warning?: boolean };
 
 export const isTaskInProgress = (task: ExportTask) => ['accepted', 'validating', 'rendering', 'cleaning'].includes(task.state);
 
-export function taskProgress(speech: SpeechStatus | undefined, exports: ExportTask[], previews: ExportTask[]): Progress[] {
-  const activeBatch = speech?.operations.filter(operation => operation.summary.pending > 0).at(-1);
-  const speechActive = speech?.tasks.some(task => task.state === 'accepted' || task.state === 'running');
-  const progress: Progress[] = [];
-  if (activeBatch) {
-    const { completed, pending } = activeBatch.summary;
-    progress.push({ label: `配音 ${completed}/${completed + pending}` });
-  } else if (speechActive) progress.push({ label: '配音生成中' });
-  for (const [label, tasks] of [['导出', exports], ['片段合成', previews]] as const) {
-    const task = tasks.filter(isTaskInProgress).at(-1);
-    if (task) progress.push({ label: `${label} ${task.completed}/${task.total}`, task });
+function speechProgress(speech: SpeechStatus, segments: Segment[]): Progress | undefined {
+  const pending = speech.tasks.filter(task => task.state === 'accepted' || task.state === 'running');
+  const current = pending[0];
+  if (!current) return;
+  // 重复提交只引用已有任务。沿受理任务的身份找到创建它的原批次。
+  const batch = speech.operations.find(operation => operation.results.some(item => item.outcome === 'accepted' && item.taskId === current.id));
+  if (batch) {
+    const { completed, pending, failed, interrupted } = batch.summary;
+    const label = [`批量配音中，已处理 ${completed}/${completed + pending}`, failed && `${failed} 项失败`, interrupted && `${interrupted} 项中断`].filter(Boolean).join('，');
+    return { label, batch: true, warning: !!(failed || interrupted) };
   }
-  return progress;
+  const order = segments.find(segment => segment.id === current.segmentId)?.order;
+  if (pending.length === 1 && order) return { label: `片段 ${order} 配音中` };
+}
+
+type TaskReports = { submitted?: SpeechTask | ExportTask; speech?: SpeechStatus; exports?: ExportTasksStatus; previews?: ExportTasksStatus };
+
+export function taskProgress({ submitted, speech, exports, previews }: TaskReports, segments: Segment[], locked: boolean): Progress | undefined {
+  const rendering = exports?.locked || previews?.locked;
+  const unknown = { label: '制作任务进行中' };
+  if (submitted) {
+    if (!('requestId' in submitted)) return exportProgress(submitted);
+    const order = segments.find(segment => segment.id === submitted.segmentId)?.order;
+    return order ? { label: `片段 ${order} 配音中` } : unknown;
+  }
+  if (!locked && !speech?.locked && !rendering) return;
+  if (speech?.locked) return rendering ? unknown : speechProgress(speech, segments) ?? unknown;
+  if (!rendering) return unknown;
+  // 两个接口共用导出锁，只有活动明细能区分全片和片段预览。
+  const active = [exports, previews].flatMap(report => report?.locked ? report.tasks.filter(task =>
+    isTaskInProgress(task) || (task.state === 'succeeded' && task.renderedCaches && !task.finishedAt)) : []);
+  const task = active[0];
+  return task && active.length === 1 ? exportProgress(task) : unknown;
+}
+
+function exportProgress(task: ExportTask): Progress {
+  const name = task.preview ? '片段合成预览' : '全片导出';
+  if (task.state === 'cleaning') return { label: name + '正在清理' };
+  if (task.state === 'succeeded') return { label: name + '正在收尾' };
+  if (task.total > 0 && task.completed === task.total) return { label: name + '正在收尾', task };
+  const count = task.total > 0 ? `，已渲染 ${task.completed}/${task.total}` : '';
+  return { label: name + '中' + count, task };
 }
 
 export const isTaskProblem = (task: ExportTask) => task.state === 'failed' || task.state === 'interrupted';
@@ -61,10 +78,11 @@ export function latestPreviewTask(previews: ExportTask[], segmentId: string) {
 
 function formatLoudnessValue(value: number) { return value.toFixed(1).replace('-', '−'); }
 
-export function TaskDetails({ speechCheck, previewCheck, progress, speechProblems, exportProblems, exportTasks, visualPreviews, segments, cancel, cancelBusy, errors, retry, retryReason }: {
+export function TaskDetails({ description, speechCheck, previewCheck, progress, speechProblems, exportProblems, exportTasks, visualPreviews, segments, cancel, cancelBusy, errors, retry, retryReason }: {
+  description?: string;
   speechCheck?: Check;
   previewCheck?: Check;
-  progress: Progress[];
+  progress?: Progress;
   speechProblems: { task: SpeechTask; segment: Segment }[];
   exportProblems: ExportTask[];
   exportTasks: ExportTask[];
@@ -76,9 +94,10 @@ export function TaskDetails({ speechCheck, previewCheck, progress, speechProblem
   retry: (id: string, trigger: HTMLElement) => void;
   retryReason: (segment: Segment) => string;
 }) {
+  const task = progress?.task;
   const completed = exportTasks.filter(task => task.state === 'succeeded' && task.output).reverse();
   const completedPreviews = visualPreviews.filter(task => task.state === 'succeeded' && (task.output || task.outputStatus === 'cleaned')).reverse();
-  if (!speechCheck && !previewCheck && !errors.length && !progress.length && !speechProblems.length && !exportProblems.length && !completed.length && !completedPreviews.length) return (
+  if (!speechCheck && !previewCheck && !errors.length && !progress && !speechProblems.length && !exportProblems.length && !completed.length && !completedPreviews.length) return (
     <div className="flex flex-col items-center gap-2 rounded-lg bg-muted px-3 py-6 text-muted-foreground">
       <ListBulletIcon aria-hidden className="size-6" />
       <p className="text-base font-medium text-foreground">暂无任务记录</p>
@@ -88,12 +107,12 @@ export function TaskDetails({ speechCheck, previewCheck, progress, speechProblem
   return <>
     {speechCheck && <p role="status">配音{speechCheck}</p>}
     {previewCheck && <p role="status">片段合成预览{previewCheck}</p>}
-    {progress.length > 0 && <section aria-label="进行中" className="flex flex-col gap-2">
+    {progress && <section aria-label="进行中" className="flex flex-col gap-2">
       <h3 className="m-0 text-sm font-semibold">进行中</h3>
-      {progress.map(({ label, task }) => <div key={task?.id ?? 'speech'} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-row-selected px-3 py-2 tabular-nums">
-        <span role="status" className="flex items-center gap-2 text-running"><ReloadIcon aria-hidden className="shrink-0 motion-safe:animate-spin" />{label}{task?.state === 'cleaning' && ' · 正在清理'}</span>
-        {task && task.state !== 'cleaning' && <Button variant="outline" size="sm" disabled={cancelBusy} onClick={() => cancel(task.id)}>{task.preview ? '取消合成' : '取消导出'}</Button>}
-      </div>)}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-row-selected px-3 py-2 tabular-nums">
+        <span role="status" className="flex items-center gap-2 text-running"><ReloadIcon aria-hidden className="shrink-0 motion-safe:animate-spin" />{progress.label}</span>
+        {task && <Button variant="outline" size="sm" disabled={cancelBusy} onClick={() => cancel(task.id)}>{task.preview ? '取消合成' : '取消导出'}</Button>}
+      </div>
     </section>}
     {(errors.length > 0 || speechProblems.length > 0 || exportProblems.length > 0) && <section aria-label="待处理问题" className="flex flex-col gap-2">
       <h3 className="m-0 text-sm font-semibold">待处理问题</h3>
@@ -103,7 +122,7 @@ export function TaskDetails({ speechCheck, previewCheck, progress, speechProblem
         return <article key={task.id} className="flex flex-col items-start gap-1.5 rounded-md border border-solid border-destructive/20 bg-error-surface p-3 [&_h4]:text-destructive">
           <h4 className="m-0 text-sm font-medium">片段 {segment.order} · {task.state === 'unknown' ? '配音结果未知，可能已计费' : '配音失败'}</h4>
           <p className="m-0">{task.message}</p>
-          <Button variant="outline" size="sm" disabled={!!reason} title={reason} onClick={event => retry(segment.id, event.currentTarget)}>重试配音</Button>
+          <Button variant="outline" size="sm" disabled={!!reason} title={reason} aria-describedby={description} onClick={event => retry(segment.id, event.currentTarget)}>重试配音</Button>
         </article>;
       })}
       {exportProblems.slice().reverse().map(task => {

@@ -38,10 +38,10 @@ export function DeleteConfirm({ targets, draft, disabled, lock, onClose, onConfi
           {text.trim() ? <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">{text}</span> : <span className="text-muted-foreground">空白文案</span>}
         </li>)}
       </ul>
-      {lock && <p className="m-0 text-sm text-warning" role="status">{lock}</p>}
+      {lock && <p id="delete-restriction" className="m-0 text-sm text-warning" role="status">{lock}</p>}
       <AlertDialogFooter className="shrink-0 flex-row justify-end">
         <AlertDialogCancel ref={cancel}>取消</AlertDialogCancel>
-        <AlertDialogAction ref={confirm} variant="destructive" data-delete-confirm disabled={disabled} onClick={event => { event.preventDefault(); onConfirm(); }}>删除</AlertDialogAction>
+        <AlertDialogAction ref={confirm} variant="destructive" data-delete-confirm disabled={disabled} title={lock} aria-describedby={lock ? 'delete-restriction' : undefined} onClick={event => { event.preventDefault(); onConfirm(); }}>删除</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;

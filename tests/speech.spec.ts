@@ -157,31 +157,127 @@ test('未知提交复用原请求标识且不重复付费', async ({ page, proje
   expect(speechControl.requests).toHaveLength(1);
 });
 
-test('批量配音进度与失败请求在查找未匹配片段时仍可访问', async ({ page, project, speechControl }) => {
-  await project.seed(['A', 'B']); speechControl.mode = 'pending';
-  const batch = await panelClient(project.url).submitSpeechBatch({ requestId: randomUUID(), mode: 'generate', scope: { kind: 'all' } });
-  await page.goto(project.url); await page.getByRole('button', { name: '查找', exact: true }).click();
+for (const kind of ['配音', '导出'] as const) test(`${kind}已受理，轮询尚未确认时保持项目受限`, async ({ page, project, speechControl }) => {
+  await project.seed(['第一句']);
+  speechControl.mode = 'pending';
+  await page.goto(project.url);
+  const add = page.getByRole('button', { name: '新增口播片段' });
+  const submit = page.getByRole('button', { name: '导出全片' });
+  const generate = page.getByRole('button', { name: '生成配音', exact: true });
+  await expect(submit).toBeEnabled();
+  await expect(generate).toBeEnabled();
+  const gate = await holdResponse(page, kind === '配音' ? '/api/speech' : '/api/exports');
+  let resolve!: () => void;
+  const promise = new Promise<void>(release => { resolve = release; });
+  await page.route('**/api/status', async route => { await promise; await route.continue(); });
+  try {
+    await gate.received;
+    await (kind === '配音' ? generate : submit).click();
+    await expect(page.locator('header')).toContainText(kind === '配音' ? '片段 1 配音中' : '全片导出中', { timeout: 3000 });
+    await expect(add).toBeDisabled();
+    await expect(submit).toBeDisabled();
+  } finally { resolve(); gate.release(); speechControl.release(); }
+  await expect(add).toBeEnabled();
+});
+
+test('亮色占用提示与查找完整可见，操作关联原因，轮询不重复播报', async ({ page, project, speechControl }, testInfo) => {
+  const [id] = await project.seed(['口播第一句', '下一句', '等待配音']);
+  speechControl.mode = 'pending';
+  await page.goto(project.url);
+  const add = page.getByRole('button', { name: '新增口播片段' });
+  await expect(add).toBeEnabled();
+  const first = page.locator(`[row-id="${id}"]`);
+  await first.getByRole('checkbox').check();
+  await page.getByRole('button', { name: '查找', exact: true }).click();
+  const search = page.getByRole('dialog', { name: '查找口播片段' });
+  const input = search.getByRole('textbox');
+  await input.fill('第一句');
+  await panelClient(project.url).submitSpeechBatch({ requestId: randomUUID(), mode: 'generate', scope: { kind: 'all' } });
+  const notice = page.locator('header').getByRole('status').filter({ hasText: '批量配音中' });
+  await expect(notice).toContainText('已处理 0/3');
+  await expect(input).toBeFocused();
+  const mutations = await notice.evaluateHandle(element => {
+    const changes: string[] = [];
+    new MutationObserver(() => changes.push(element.textContent!)).observe(element, { subtree: true, childList: true, characterData: true });
+    return changes;
+  });
+  for (const [width, height] of [[1280, 800], [780, 579], [420, 360], [280, 540]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: width === 1280 ? 'light' : 'dark' });
+    await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+    for (const item of [notice, search, ...await page.locator('header').getByRole('button').all()]) {
+      await expect(item).toBeInViewport({ ratio: 1 });
+    }
+    const statusBox = (await notice.boundingBox())!;
+    const searchBox = (await search.boundingBox())!;
+    expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(searchBox.y);
+    expect(searchBox.y + searchBox.height).toBeLessThanOrEqual((await first.boundingBox())!.y);
+    await page.screenshot({ path: testInfo.outputPath(`restriction-${width}.png`) });
+  }
+  await page.waitForResponse('**/api/speech');
+  expect(await mutations.jsonValue()).toEqual([]);
+  await expect(first.getByRole('checkbox')).toBeChecked();
+  for (const button of [add, page.getByRole('button', { name: '删除已勾选' }), first.getByRole('button', { name: '拖动片段 1' }), first.getByRole('button', { name: '生成中…' })]) {
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAttribute('aria-describedby', await notice.getAttribute('id') ?? '');
+    await expect(button).toHaveAccessibleDescription(/批量配音中/);
+  }
+  speechControl.mode = 'success';
+  speechControl.release();
+  await expect(add).toBeEnabled();
+  await expect(input).toBeFocused();
+  await expect(first.getByRole('checkbox')).toBeChecked();
+});
+
+test('批量配音按原批次统计并提前禁用导出，改选、重复请求和查找不影响进度', async ({ page, project, speechControl }) => {
+  const ids = await project.seed([...Array.from({ length: 10 }, (_, i) => '第' + i + '句'), '']);
+  const provider = speechControl.runtime.fetch!;
+  speechControl.runtime.fetch = (...args) => {
+    const index = speechControl.requests.length;
+    speechControl.mode = index === 2 ? 'failure' : index === 4 ? 'unknown' : [3, 5].includes(index) ? 'pending' : 'success';
+    return provider(...args);
+  };
+  const client = panelClient(project.url);
+  const batch = await client.submitSpeechBatch({ requestId: randomUUID(), mode: 'generate', scope: { kind: 'ids', ids: [...ids, randomUUID()] } });
+  expect(batch.summary).toMatchObject({ accepted: 10, skipped: 1, rejected: 1 });
+  await expect.poll(() => speechControl.requests.length).toBe(4);
+  await client.submitSpeechBatch(batch.request);
+  await client.submitSpeechBatch({ requestId: randomUUID(), mode: 'generate', scope: { kind: 'ids', ids: [ids[3]!] } });
+  await page.goto(project.url);
+  const notice = page.locator('header');
+  await expect(notice).toContainText('批量配音中，已处理 3/10，1 项失败。整批结束前暂不能新增或修改片段，可继续阅读和试听。');
+  await page.getByRole('row').nth(1).getByRole('checkbox').check();
+  await page.getByRole('button', { name: '查找', exact: true }).click();
   await page.getByLabel('查找文案', { exact: true }).fill('未匹配');
-  await expect(page.locator('footer')).toContainText('配音 0/2');
-  await expect(page.getByRole('button', { name: '新增口播片段', exact: true })).toBeDisabled();
-  expect((await querySpeech(project.url)).locked).toBe(true);
-  const rejected = page.waitForResponse(response => response.url().endsWith('/api/exports/submit') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: '导出全片', exact: true }).click();
-  const response = await rejected;
-  expect(response.status()).toBe(400);
-  const rejection = (await response.json() as { error: string }).error;
-  expect(rejection).toBe('配音任务尚未结束，不能开始导出；允许查询和试听');
-  await expect(page.getByLabel('操作异常', { exact: true })).toContainText(rejection);
+  await expect(notice).toContainText('已处理 3/10');
+  await expect(page.locator('footer')).not.toContainText('3/10');
+  const add = page.getByRole('button', { name: '新增口播片段' });
+  await expect(add).toBeDisabled();
+  const submit = page.getByRole('button', { name: '导出全片' });
+  let submissions = 0;
+  page.on('request', request => { if (request.url().endsWith('/api/exports/submit')) submissions++; });
+  await expect(submit).toBeDisabled();
+  await submit.click({ force: true });
+  await submit.press('Enter');
+  speechControl.release();
+  await expect(notice).toContainText('已处理 5/10，1 项失败，1 项中断');
+  await expect(page.locator('footer')).toContainText('1 项失败，1 项中断');
+  await expect(add).toBeDisabled();
+  await expect(page.locator('footer')).toContainText('结果未知，可能已计费');
+  expect(submissions).toBe(0);
   expect((await queryExports(project.url)).tasks).toEqual([]);
-  await page.getByRole('button', { name: '更多', exact: true }).click(); await page.getByRole('button', { name: '任务记录', exact: true }).click();
-  const tasks = page.getByRole('dialog', { name: '任务记录', exact: true });
-  await expect(tasks.getByRole('region', { name: '进行中' })).toContainText('配音 0/2');
+  await page.getByRole('button', { name: '任务详情', exact: true }).click();
+  const tasks = page.getByRole('dialog', { name: '任务详情', exact: true });
+  await expect(tasks.getByRole('region', { name: '进行中' })).toContainText('已处理 5/10');
   await expect(tasks).not.toContainText(batch.request.requestId);
   await expect(tasks).not.toContainText(batch.id);
-  speechControl.mode = 'failure'; speechControl.release();
-  await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
+  speechControl.release();
   await expect(tasks.getByRole('region', { name: '待处理问题' })).toContainText('鉴权失败');
   await expect(tasks.getByRole('region', { name: '进行中' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(add).toBeEnabled();
+  await expect(page.locator('footer')).toContainText('结果未知，可能已计费');
+  expect(speechControl.requests).toHaveLength(10);
 });
 
 test('配音更多操作设置开口前停顿，锁定时禁用且试听仍播放原配音', async ({ page, project, speechControl }) => {
@@ -236,17 +332,66 @@ test('配音更多操作设置开口前停顿，锁定时禁用且试听仍播�
   } finally { speechControl.release(); }
 });
 
+for (const mode of ['failure', 'unknown'] as const) test(`重新生成${mode === 'failure' ? '失败' : '中断'}后恢复新增，主动重试前不重复提交`, async ({ page, project, speechControl }) => {
+  const [id] = await project.seed(['已有有效配音']);
+  await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
+  await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
+  speechControl.mode = mode;
+  await page.goto(project.url);
+  await page.getByRole('button', { name: '片段 1 配音更多操作' }).click();
+  await page.getByRole('menuitem', { name: '重新生成' }).click();
+  const add = page.getByRole('button', { name: '新增口播片段' });
+  await expect(page.locator('footer')).toContainText(mode === 'unknown' ? '结果未知，可能已计费' : '1 项失败');
+  await expect(add).toBeEnabled();
+  const notice = page.locator('header').getByRole('status');
+  await expect(notice).toBeEmpty();
+  await page.getByRole('button', { name: '任务详情' }).click();
+  expect(speechControl.requests).toHaveLength(2);
+  speechControl.mode = 'pending';
+  await page.getByRole('button', { name: '重试配音' }).click();
+  if (mode === 'unknown') await page.getByRole('button', { name: '确认重试' }).click();
+  await expect(page.getByRole('region', { name: '进行中' })).toContainText('片段 1 配音中');
+  await page.keyboard.press('Escape');
+  await expect(notice).toContainText('片段 1 配音中');
+  await expect(add).toBeDisabled();
+  speechControl.release();
+  await expect(add).toBeEnabled();
+  expect(speechControl.requests).toHaveLength(3);
+});
+
 test('配音生成期间主按钮显示进度且重复入口禁用，完成后恢复试听', async ({ page, project, speechControl }) => {
   const [id] = await project.seed(['A']); await panelClient(project.url).submitSpeech({ requestId: randomUUID(), segmentId: id! });
   await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
   speechControl.mode = 'pending'; await page.goto(project.url);
+  const add = page.getByRole('button', { name: '新增口播片段' });
+  const submit = page.getByRole('button', { name: '导出全片' });
+  await expect(add).toBeEnabled();
+  const size = await add.boundingBox();
   await page.getByRole('button', { name: '片段 1 配音更多操作', exact: true }).press('Enter');
   await page.locator('[data-speech-generate]').click();
   await expect.poll(() => speechControl.requests.length).toBe(2);
+  const reason = '片段 1 配音中，暂不能新增或修改片段，可继续阅读和试听。';
+  const notice = page.locator('header').getByRole('status');
+  await expect(notice).toHaveText(reason);
+  await expect(add).toBeDisabled();
+  await expect(add).toHaveAccessibleDescription(reason);
+  await expect(add).toHaveAttribute('title', reason);
+  await expect(submit).toBeDisabled();
+  await expect(submit).toHaveAccessibleDescription(/查找与勾选不改变范围.*片段 1 配音中/);
+  await expect(add).toHaveCSS('opacity', '1');
+  await expect(add).toHaveCSS('background-color', 'rgb(244, 244, 245)');
+  await add.hover();
+  await expect(add).toHaveCSS('cursor', 'default');
+  await expect(add).toHaveCSS('background-color', 'rgb(244, 244, 245)');
+  expect(await add.boundingBox()).toEqual(size);
   await page.getByRole('button', { name: '片段 1 配音更多操作', exact: true }).press('Enter');
   await expect(page.locator('[data-speech-generate]')).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Escape'); await expect(page.locator(`[row-id="${id}"]`).getByRole('button', { name: '生成中…', exact: true })).toBeDisabled();
   speechControl.release(); await expect.poll(async () => (await querySpeech(project.url)).locked).toBe(false);
+  await expect(add).toBeEnabled();
+  await expect(notice).toBeEmpty();
+  await expect(add).not.toHaveAttribute('aria-describedby');
+  await expect(submit).toHaveAccessibleDescription('全片导出：查找与勾选不改变范围');
   expect(speechControl.requests).toHaveLength(2);
 });
 

@@ -13,7 +13,7 @@ import { SearchText } from './text-search.js';
 import { isTaskInProgress, isTaskProblem, latestPreviewTask } from './export-tasks.js';
 
 type VisualProps = {
-  segmentEditingBusy?: boolean;
+  description?: string;
   connected: boolean;
   assets: ServiceStatus['snapshot']['assets']; preview: (assetId: string, trigger: HTMLButtonElement) => void;
   trayId: string | null; toggleTray: (id: string) => void;
@@ -75,7 +75,7 @@ export function SegmentScriptCell({ data, query, activeId, speechLock, api, node
   </div>;
 }
 
-export function SegmentMaterialsCell({ data, assets, preview, associate, rename, unlink, actionsFor, trayId, toggleTray, segmentEditingBusy, connected }: VisualProps & {
+export function SegmentMaterialsCell({ data, assets, preview, associate, rename, unlink, actionsFor, trayId, toggleTray, description, connected }: VisualProps & {
   data?: Segment; actionsFor: (segment: Segment) => SegmentActions;
 }) {
   const trayTrigger = useRef<HTMLButtonElement>(null);
@@ -84,7 +84,7 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
   const materials = segmentMaterials(data);
   const expanded = trayId === data.id;
   return <Popover open={expanded} onOpenChange={open => { if (open !== expanded) toggleTray(data.id); }}><div data-segment-support className="flex items-center gap-0.5 pt-2">
-    <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground hover:text-primary max-[721px]:px-0.5 max-[481px]:w-8 aria-expanded:bg-row-selected aria-expanded:text-primary" disabled={!connected} title="查看或添加本句画面素材" aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
+    <PopoverTrigger asChild><Button ref={trayTrigger} data-row-entry="materials" variant="ghost" size="sm" className="min-w-8 px-1 text-muted-foreground hover:text-primary max-[721px]:px-0.5 max-[481px]:w-8 aria-expanded:bg-row-selected aria-expanded:text-primary" disabled={!connected} aria-describedby={!connected ? description : undefined} title={connected ? '查看或添加本句画面素材' : '服务连接已断开'} aria-label={`片段 ${data.order} 画面素材（${materials.length}）`}>
       {materials.length ? <span className="flex items-center gap-1.5 max-[721px]:gap-0.5 max-[481px]:gap-px" aria-hidden>
         <span className="flex gap-0.5">{materials.slice(0, 3).map((assetId, index) => <span key={`${index}-${assetId}`} className="relative flex size-6 items-center justify-center overflow-hidden rounded-sm border border-solid border-input bg-muted max-[721px]:h-4 max-[721px]:w-3 max-[481px]:w-4 max-[481px]:not-first:hidden"><ImageIcon className="size-3 text-muted-foreground" /><img src={`${panelServiceUrl()}/api/media/${assetId}/thumbnail`} alt="" className="absolute inset-0 h-full w-full object-cover" onError={event => { event.currentTarget.hidden = true; }} /></span>)}</span>
         <span className="text-xs tabular-nums">{materials.length}</span>
@@ -93,7 +93,7 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
     <PopoverContent aria-label={`片段 ${data.order} 素材面板`} className="w-[min(452px,calc(100vw-24px))] overscroll-contain rounded-xl p-0"><section id={`materials-${data.id}`} aria-label={`片段 ${data.order} 的画面素材`} className="flex min-w-0 flex-col">
       <div className="sticky top-0 z-10 flex min-w-0 items-center gap-1 border-b border-input bg-background px-3 py-2 max-[361px]:px-2">
         <span className="mr-auto text-sm font-semibold">片段 {data.order} · 画面素材 <span className="ml-1 rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">{materials.length}</span></span>
-        <Button variant="ghost" size="sm" className={`bg-row-selected text-primary hover:bg-primary/15 hover:text-primary ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!actions.associate.enabled} title={actions.associate.reason} aria-label={`为片段 ${data.order} 添加画面素材`} onClick={event => associate(data.id, event.currentTarget)}><PlusIcon aria-hidden />添加</Button>
+        <Button variant="ghost" size="sm" className="bg-row-selected text-primary hover:bg-primary/15 hover:text-primary" aria-describedby={description} disabled={!actions.associate.enabled} title={actions.associate.reason} aria-label={`为片段 ${data.order} 添加画面素材`} onClick={event => associate(data.id, event.currentTarget)}><PlusIcon aria-hidden />添加</Button>
         <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="关闭素材面板" title="关闭素材面板（Esc）" onClick={() => toggleTray(data.id)}><Cross2Icon aria-hidden className="size-5" /></Button>
       </div>
       <div className="grid min-w-0 scroll-mt-14 grid-cols-2 gap-3 p-3 max-[361px]:grid-cols-1 [&_button]:scroll-mt-14" tabIndex={0} aria-label="本句素材列表">
@@ -108,8 +108,8 @@ export function SegmentMaterialsCell({ data, assets, preview, associate, rename,
               <span className="absolute right-1 bottom-1 flex items-center gap-1 rounded bg-ink/80 px-1.5 py-1 text-xs text-white"><EnterFullScreenIcon aria-hidden className="size-3" />原件</span>
             </button>
             <div className="mt-1 flex min-w-0 items-center gap-1">
-              <button type="button" className={`flex min-w-0 flex-1 min-h-8 cursor-pointer items-center gap-1 rounded border-0 bg-transparent p-0 text-left text-xs hover:bg-ui-accent disabled:cursor-default ${segmentEditingBusy && asset ? 'disabled:opacity-100' : 'disabled:opacity-50'}`} disabled={!asset || !actions.associate.enabled} aria-label={`重命名素材 ${name}`} title={`重命名：${name}`} onClick={event => asset && rename(asset, event.currentTarget)}><span className="min-w-0 flex-1 truncate">{name}</span><Pencil1Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" /></button>
-              <Button variant="ghost" size="sm" className={`size-8 shrink-0 p-0 text-muted-foreground hover:bg-error-surface hover:text-destructive ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!actions.associate.enabled} aria-label={`移出本句 ${name}`} title="移出本句" onClick={() => { trayTrigger.current?.focus(); unlink(data, index); }}><MinusIcon aria-hidden /></Button>
+              <button type="button" className="flex min-w-0 flex-1 min-h-8 cursor-pointer items-center gap-1 rounded border-0 bg-transparent p-0 text-left text-xs enabled:hover:bg-ui-accent disabled:cursor-default disabled:bg-disabled disabled:text-muted-foreground disabled:inset-ring disabled:inset-ring-input" aria-describedby={description} disabled={!asset || !actions.associate.enabled} aria-label={`重命名素材 ${name}`} title={actions.associate.reason || `重命名：${name}`} onClick={event => asset && rename(asset, event.currentTarget)}><span className="min-w-0 flex-1 truncate">{name}</span><Pencil1Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" /></button>
+              <Button variant="ghost" size="sm" className="size-8 shrink-0 p-0 text-muted-foreground hover:bg-error-surface hover:text-destructive" aria-describedby={description} disabled={!actions.associate.enabled} aria-label={`移出本句 ${name}`} title={actions.associate.reason || '移出本句'} onClick={() => { trayTrigger.current?.focus(); unlink(data, index); }}><MinusIcon aria-hidden /></Button>
             </div>
             <div className="text-xs text-muted-foreground">{image ? '图片' : '视频'}{asset?.width && asset.height ? ` · ${asset.width} × ${asset.height}` : ''}</div>
             {asset?.derivation && <MaterialDerivationDetails derivation={asset.derivation} assets={assets} onOpen={preview} />}
@@ -160,10 +160,10 @@ export function SegmentPreviewCell({ data, previews, previewCheck, connected, pl
 }
 
 /** 稳定的渲染组件让状态刷新保留序号入口的 DOM 与键盘焦点。 */
-export function SegmentOrderCell({ data, actionsFor, drag, segmentEditingBusy }: {
-  data?: Segment; actionsFor: (segment: Segment) => SegmentActions; segmentEditingBusy?: boolean;
+export function SegmentOrderCell({ data, actionsFor, drag, description }: {
+  data?: Segment; actionsFor: (segment: Segment) => SegmentActions; description?: string;
   drag: Pick<ReturnType<typeof useSegmentDrag>, 'keyboard' | 'start'>;
 }) {
   if (!data) return null;
-  return <span className="flex justify-center pt-2"><button className={`group/order relative flex h-8 w-full min-w-8 cursor-grab touch-none items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground hover:bg-ui-accent hover:text-primary active:cursor-grabbing disabled:cursor-default ${segmentEditingBusy ? 'disabled:opacity-100' : 'disabled:opacity-30'}`} aria-label={`拖动片段 ${data.order}`} disabled={!actionsFor(data).drag.enabled} title={actionsFor(data).drag.reason || '拖动序号调整片段顺序'} onKeyDown={event => drag.keyboard(event, data.id)} onPointerDownCapture={event => drag.start(event, data.id)} onClick={event => event.stopPropagation()}><span data-segment-order className="tabular-nums group-hover/order:invisible group-focus-visible/order:invisible group-aria-selected/segment:font-medium group-aria-selected/segment:text-primary">{data.order}</span><DragHandleDots2Icon aria-hidden className="absolute size-4 opacity-0 group-hover/order:opacity-100 group-focus-visible/order:opacity-100" /></button></span>;
+  return <span className="flex justify-center pt-2"><button className="group/order relative flex h-8 w-full min-w-8 cursor-grab touch-none items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground enabled:hover:bg-ui-accent enabled:hover:text-primary enabled:active:cursor-grabbing disabled:cursor-default disabled:bg-disabled disabled:inset-ring disabled:inset-ring-input" aria-describedby={description} aria-label={`拖动片段 ${data.order}`} disabled={!actionsFor(data).drag.enabled} title={actionsFor(data).drag.reason || '拖动序号调整片段顺序'} onKeyDown={event => drag.keyboard(event, data.id)} onPointerDownCapture={event => drag.start(event, data.id)} onClick={event => event.stopPropagation()}><span data-segment-order className="tabular-nums group-enabled/order:group-hover/order:invisible group-focus-visible/order:invisible group-aria-selected/segment:font-medium group-aria-selected/segment:text-primary">{data.order}</span><DragHandleDots2Icon aria-hidden className="absolute size-4 opacity-0 group-enabled/order:group-hover/order:opacity-100 group-focus-visible/order:opacity-100" /></button></span>;
 }

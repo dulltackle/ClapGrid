@@ -3,6 +3,9 @@ import { codexClient, querySpeech, queryVisualPreviews } from '../src/shared/cli
 import { preparePreview } from './helpers/preview.js';
 import { holdResponse } from './helpers/response-gate.js';
 
+// 这里核对输入变更后的有效性，缩短配音可减少两句预览串行渲染的帧数。
+test.use({ audioDuration: 0.5 });
+
 test('两句预览按文案、序号、声音、导出设置、停顿和画面素材分别失效', async ({ page, project, mediaFiles }) => {
   test.slow();
   const ids = await project.seed(['第一句', '第二句']);

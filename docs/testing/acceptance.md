@@ -49,7 +49,7 @@ ps -eo pid,ppid,pgid,sid,lstart,comm | awk -v group="$acceptance_pgid" 'NR == 1 
 在实际连接的浏览器中打开 `acceptance.json` 记录的 `serviceUrl`。
 
 1. 在这个浏览器中读取 `navigator.userAgent`、`document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"')` 和 `document.createElement('video').canPlayType('video/webm; codecs="vp8"')`。记录观察时间、浏览器名称和三项原始结果。
-2. 在“真实成片已导出”场景中按探测结果选择成片或兼容预览路径。打开面板的任务记录，核对真实导出成功和成片链接；观察播放、时长、`currentTime` 推进与媒体错误，记录实际结果。编码不支持时记录能力限制，不靠改测试源码延长现场。
+2. 在“真实成片已导出”场景中按探测结果选择成片或兼容预览路径。打开面板页脚的「任务详情」，核对真实导出成功和成片链接；观察播放、时长、`currentTime` 推进与媒体错误，记录实际结果。编码不支持时记录能力限制，不靠改测试源码延长现场。
 3. 记录本轮 `acceptance.json`、源码提交与 dirty 状态、面板构建身份、服务实例及截图。
 
 ## 停止与核对

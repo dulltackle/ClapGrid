@@ -25,7 +25,7 @@
 
 成片编码后，在完整解码的同一遍复测综合响度、真峰值和响度范围，并检测持续至少 1 秒的黑场。综合响度偏离 −14 LUFS 超过 1 LU、真峰值高于 −1.0 dBTP，或检出黑场时，任务仍可成功。响度警告附实测值，黑场警告附全片时间并定位到每个涉及的口播片段。黑场可能为有意设计。
 
-在面板任务记录中展开成功的全片导出，可查看成片实测响度与真峰值。`clapgrid_export_status` 返回 `technicalChecks`，其中 `loudnessBefore` 和 `loudnessAfter` 分别记录标准化前和复测的 `integratedLufs`、`truePeakDbtp`、`rangeLu`，`blackIntervals` 记录黑场起止秒数。旧任务可能缺少此字段。兼容预览由成片转换，片段合成预览保留配音原音量并跳过这些检查。
+在面板页脚的「任务详情」中展开成功的全片导出，可查看成片实测响度与真峰值。`clapgrid_export_status` 返回 `technicalChecks`，其中 `loudnessBefore` 和 `loudnessAfter` 分别记录标准化前和复测的 `integratedLufs`、`truePeakDbtp`、`rangeLu`，`blackIntervals` 记录黑场起止秒数。旧任务可能缺少此字段。兼容预览由成片转换，片段合成预览保留配音原音量并跳过这些检查。
 
 这些检查结果仅用于制作者自检。人工审阅的结论按[制作验收证据](production-evidence.md)独立记录。
 

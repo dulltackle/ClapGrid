@@ -22,7 +22,7 @@ test('项目名常驻，空闲时页脚只显示任务详情，更多操作无�
   await header.getByRole('button', { name: '查找' }).click();
   await header.getByRole('button', { name: '更多' }).click();
   const more = page.getByRole('dialog', { name: '更多操作' });
-  await expect(more.getByRole('button')).toHaveText(['', '粘贴多行文案', '声音设置', '导出设置', '任务记录']);
+  await expect(more.getByRole('button')).toHaveText(['', '粘贴多行文案', '声音设置', '导出设置']);
   const close = more.getByRole('button', { name: '关闭', exact: true });
   await expect(close.locator('svg')).toBeVisible();
   await expect(page.getByRole('button', { name: /新增口播片段/, includeHidden: true })).toHaveCount(1);
@@ -35,13 +35,13 @@ test('项目名常驻，空闲时页脚只显示任务详情，更多操作无�
 test('更多及各子面板的关闭图标固定在右上角，滚动后仍可关闭并返回入口', async ({ page, project }) => {
   await page.setViewportSize({ width: 320, height: 260 });
   await page.goto(project.url);
-  const trigger = page.getByRole('button', { name: '更多', exact: true });
   for (const [action, label] of [
-    ['', '关闭'], ['粘贴多行文案', '关闭'], ['声音设置', '关闭声音设置'], ['导出设置', '关闭设置'], ['任务记录', '关闭任务记录'],
+    ['', '关闭'], ['粘贴多行文案', '关闭'], ['声音设置', '关闭声音设置'], ['导出设置', '关闭设置'], ['任务详情', '关闭任务详情'],
   ] as const) {
+    const trigger = page.getByRole('button', { name: action === '任务详情' ? action : '更多', exact: true });
     await trigger.click();
     const dialog = page.getByRole('dialog');
-    if (action) await dialog.getByRole('button', { name: action, exact: true }).click();
+    if (action && action !== '任务详情') await dialog.getByRole('button', { name: action, exact: true }).click();
     const close = dialog.getByRole('button', { name: label, exact: true });
     await expect(close.locator('svg')).toBeVisible();
     await expect(close).toHaveText('');

@@ -14,15 +14,16 @@ export type SpeechControl = {
 };
 
 /** 供应商是唯一受控边界；任务、输入快照、媒体文件和播放器均使用真实产品路径。 */
-export const test = base.extend<{ mediaFiles: MediaFiles; speechControl: SpeechControl }>({
-  mediaFiles: async ({}, use) => {
+export const test = base.extend<{ mediaFiles: MediaFiles; speechControl: SpeechControl; audioDuration: number }>({
+  audioDuration: 2,
+  mediaFiles: async ({ audioDuration }, use) => {
     const directory = await mkdtemp(join(tmpdir(), 'clapgrid-media-input-'));
     let commandsExited = false;
     try {
       const video = join(directory, '实际素材.mp4');
       const audio = join(directory, 'speech.mp3');
       await execCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=10', '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', video]);
-      await execCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:a', 'libmp3lame', audio]);
+      await execCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `sine=frequency=440:duration=${audioDuration}`, '-c:a', 'libmp3lame', audio]);
       commandsExited = true;
       await use({ video, audio: await readFile(audio) });
     } finally {

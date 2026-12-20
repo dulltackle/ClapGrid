@@ -147,8 +147,8 @@ function EmptyProject({ error, reason, onPaste }: {
       {error ? <p role="alert" className="text-destructive">暂时无法读取口播片段</p> : <>
         <span className="mb-1 flex size-12 items-center justify-center rounded-xl bg-row-selected text-primary [@media(max-height:420px)]:hidden"><FileTextIcon aria-hidden className="size-6" /></span>
         <p data-empty-project className="text-lg font-semibold">暂无口播片段</p>
-        <p className="text-sm text-muted-foreground">{reason || '可逐句新增，也可粘贴整篇文案，每个非空行创建一个片段。'}</p>
-        <Button variant="secondary" className="mt-2 bg-row-selected text-primary hover:bg-primary/15" disabled={!!reason} onClick={event => onPaste(event.currentTarget)}><ClipboardIcon aria-hidden />粘贴多行文案</Button>
+        <p id="paste-reason" className="text-sm text-muted-foreground">{reason || '可逐句新增，也可粘贴整篇文案，每个非空行创建一个片段。'}</p>
+        <Button variant="secondary" className="mt-2 bg-row-selected text-primary hover:bg-primary/15" disabled={!!reason} title={reason} aria-describedby={reason ? 'paste-reason' : undefined} onClick={event => onPaste(event.currentTarget)}><ClipboardIcon aria-hidden />粘贴多行文案</Button>
       </>}
     </div>
   </div>;
@@ -169,11 +169,19 @@ export function App() {
   const editState = useSyncExternalStore(editing.subscribe, editing.getState);
   const [detail, setDetail] = useState<'more' | 'voice' | 'paste' | 'tasks' | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
-  const exports = useExportTasks(() => { void editing.refresh(() => queryStatus(panelServiceUrl()), setStatus, () => {}); });
   const [exportSettingsOpen, setExportSettingsOpen] = useState(false);
   const [serviceConnectionError, setServiceConnectionError] = useState<Error>();
-  const { status, setStatus, speech, visualPreviews, recordingCheck, speechCheck, previewCheck, speechFailed, previewFailed, acceptVoice, acceptSubmission, verifyRetry } = useReviewState(!!serviceConnectionError);
-  const speechLocked = !speechFailed && speech?.locked;
+  const { status, setStatus, pollStatus, externalOwner, taskReports, exportTasks, exportError, refreshExports, speech, visualPreviews,
+    recordingCheck, speechCheck, previewCheck, speechFailed, previewFailed, acceptVoice, acceptSubmission, verifyRetry } = useReviewState(!!serviceConnectionError);
+  const segments = status?.snapshot.segments ?? [];
+  const progress = serviceConnectionError || !status ? undefined : taskProgress(taskReports, segments, status.taskLocked);
+  const connection = serviceConnectionError && (/项目已改变|服务身份/.test(serviceConnectionError.message)
+    ? serviceConnectionError.message
+    : /工作空间|绑定/.test(serviceConnectionError.message) ? '工作空间绑定已失效，请核对工作空间后重新打开 ClapGrid。'
+    : '服务连接已断开，暂不能修改项目，正在自动重连。');
+  const owner = externalOwner === 'codex' ? 'Codex 正在修改项目' : externalOwner === 'user' ? '其他面板正在编辑项目' : '';
+  const activity = progress?.label || owner;
+  const lock = connection || (activity ? `${activity}${progress?.batch ? '。整批结束前' : '，'}暂不能新增或修改片段，可继续阅读和试听。` : '');
   const [reorderPreview, setReorderPreview] = useState<Segment[] | null>(null);
   const [inlineAudio, setInlineAudio] = useState<SpeechStatus['audio'][number] | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -354,9 +362,9 @@ export function App() {
       const storageKey = `clapgrid-speech:${status.snapshot.project.id}:${segmentId}`;
       const requestId = retry?.id ?? localStorage.getItem(storageKey) ?? crypto.randomUUID();
       localStorage.setItem(storageKey, requestId);
-      await panelClient(panelServiceUrl()).submitSpeech({ requestId, segmentId });
+      const task = await panelClient(panelServiceUrl()).submitSpeech({ requestId, segmentId });
       if (localStorage.getItem(storageKey) === requestId) localStorage.removeItem(storageKey);
-      action.apply(() => { reportOperation('speech'); acceptSubmission(segmentId); });
+      action.apply(() => { reportOperation('speech'); acceptSubmission(task); });
     }, cause => reportOperation('speech', cause.message)));
   };
   const changeVoice = (voice: Voice) => navigationView.current!.perform(() => editing.run(async action => {
@@ -374,8 +382,7 @@ export function App() {
   const bindingUnavailable = window.location.pathname.startsWith('/binding/')
     && (!!serviceConnectionError || !table.current || dataVersion !== connectionVersion);
   const segmentDetail = useSegmentInteraction({ editing, status, accept: setStatus, failed, navigation, focus: focusReturns, grid: () => grid.current,
-    canEdit: () => !panelRestore && !!status && !serviceConnectionError && !status.taskLocked && !speechLocked && !exports.exports?.locked
-      && !bindingUnavailable,
+    canEdit: () => !panelRestore && !!status && !lock && !bindingUnavailable,
     connectionError: serviceConnectionError, bindingUnavailable,
   });
   navigationView.current = segmentDetail;
@@ -548,13 +555,27 @@ export function App() {
     window.addEventListener('pageshow', resume);
     return () => { window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', resume); editing.deactivate(); };
   }, [editing]);
+  const projectId = useRef<string | undefined>(undefined);
+  const confirmData = () => { setDataVersion(connectionVersion); setError(''); setServiceConnectionError(undefined); };
+  const reportFailure = (cause: Error) => {
+    setTrayId(null);
+    setServiceConnectionError(cause); setError(`服务连接失败：${cause.message}。请关闭重开 ClapGrid 并核对当前工作空间。`);
+  };
+  const refresh = () => editing.refresh(
+    pollStatus,
+    ({ next, started }) => {
+      projectId.current ??= next.snapshot.project.id;
+      if (next.snapshot.project.id !== projectId.current) {
+        reportFailure(new Error('项目已改变，请核对工作空间后重新打开 ClapGrid。'));
+        return;
+      }
+      setStatus(next, started); confirmData();
+    },
+    reportFailure,
+  );
+  const exports = useExportTasks(refreshExports, refresh, acceptSubmission);
   useEffect(() => {
     if (editState.busy) return;
-    const confirmData = () => { setDataVersion(connectionVersion); setError(''); setServiceConnectionError(undefined); };
-    const reportFailure = (cause: Error) => {
-      setTrayId(null);
-      setServiceConnectionError(cause); setError(`服务连接失败：${cause.message}。请关闭重开 ClapGrid 并核对当前工作空间。`);
-    };
     if (editState.editing) {
       if (dataVersion === connectionVersion) return;
       // 修改权仍在时只核对重连后的身份，不用轮询快照覆盖编辑现场。
@@ -575,17 +596,13 @@ export function App() {
       verify();
       return () => { active = false; clearTimeout(timer); };
     }
-    const refresh = () => editing.refresh(
-      () => queryStatus(panelServiceUrl()),
-      next => { setStatus(next); confirmData(); },
-      reportFailure,
-    );
     void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 1000);
     return () => clearInterval(timer);
   }, [editState.busy, editState.editing, editing, connectionVersion]);
   const composing = !!segmentDetail.draft?.composing;
-  const disabled = !status || !!serviceConnectionError || speechLocked || status.taskLocked || editState.busy || composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.editing && !segmentDetail.draft) || (!!status.modification && !(editState.owner === 'segments' && editState.editing && segmentDetail.draft)) || !!panelRestore;
+  const awaitingRelease = !!status?.modification && !editState.editing && !externalOwner;
+  const disabled = !status || !!lock || awaitingRelease || editState.busy || composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.editing && !segmentDetail.draft) || !!panelRestore;
   const segmentEditingBusy = composing || segmentDetail.acquiring || segmentDetail.finishing || (editState.owner === 'segments' && editState.busy);
   const panelBusy = disabled || segmentDetail.dirty || segmentDetail.saving || editState.editing || mediaBusy || !!playing || !!detail || exportSettingsOpen || !!audioHistory || !!speechRetry || !!pauseEditor
     || !!videoEditor || !!assetRename || !!trayId || !!preview || !!composedPreview || rowMenuOpen || !!deleteTargets || !!reorderPreview || !!panelRestore
@@ -641,7 +658,6 @@ export function App() {
     });
   };
 
-  const segments = status?.snapshot.segments ?? [];
   const rowData = reorderPreview ?? segments;
   const composingSegment = composing ? segmentDetail.draft?.segment : undefined;
   const composingIndex = (composingSegment?.order ?? 1) - 1;
@@ -651,7 +667,8 @@ export function App() {
     const task = segmentSpeech(segment.id, speech).latest;
     return task?.state === 'failed' || task?.state === 'unknown' ? [{ task, segment }] : [];
   });
-  const exportTasks = exports.exports?.tasks ?? [];
+  const interrupted = speechProblems.filter(({ task }) => task.state === 'unknown').length;
+  const failures = speechProblems.length - interrupted;
   const previewSegment = composedPreview && segments.find(segment => segment.id === composedPreview.preview?.segmentId);
   const composedPreviewStatus = visualPreviews.find(task => task.id === composedPreview?.id);
   const composedVideo = useRef<HTMLVideoElement>(null);
@@ -661,14 +678,12 @@ export function App() {
   }, [stalePreview]);
   const latestPreviews = segments.map(segment => latestPreviewTask(visualPreviews, segment.id)).filter(task => task !== undefined);
   const exportProblems = [...exportTasks.slice(-1), ...latestPreviews].filter(isTaskProblem);
-  const progress = taskProgress(speechFailed ? undefined : speech, exportTasks, visualPreviews);
-  const activeSpeech = speech?.tasks.find(task => task.state === 'running') ?? speech?.tasks.find(task => task.state === 'accepted');
-  const speechOrder = segments.find(segment => segment.id === activeSpeech?.segmentId)?.order;
-  const speechLock = speechLocked ? `${speechOrder == null ? '' : `片段 ${speechOrder} `}配音中，暂不能修改文案；可以继续阅读和试听` : '';
-  const lock = speechLock || (exports.exports?.locked ? '导出进行中，项目已锁定' : status?.taskLocked ? '制作任务进行中，项目已锁定' : status?.modification?.owner === 'codex' ? 'Codex 正在修改' : status?.modification?.owner === 'user' ? '用户正在编辑' : '');
   const historySegment = segments.find(segment => segment.id === audioHistory);
   const orderWidth = Math.max(compact ? 36 : 40, 20 + String(status?.snapshot.segments.length ?? 0).length * 8);
-  const actionReason = disabled ? (segmentDetail.acquiring ? '正在取得修改权' : composing ? '正在输入法选词' : lock || (serviceConnectionError ? '服务连接已断开' : !status ? '正在连接项目' : '请先结束编辑或等待项目解除占用')) : '';
+  const editReason = composing ? '正在输入法选词' : segmentDetail.acquiring ? '正在取得修改权' : '';
+  const description = lock ? 'project-restriction' : editReason ? 'edit-reason' : undefined;
+  const actionReason = lock || editReason || (disabled ? (!status ? '正在连接项目' : '请先结束编辑或等待项目解除占用') : '');
+  const exportReason = actionReason || (editState.editing ? '请先结束当前编辑' : exports.busy ? '正在提交任务' : exportError || (!taskReports.exports ? '正在核对导出任务' : ''));
   const scriptLock = segmentDetail.canStart() ? '' : actionReason || lock || '暂不能编辑文案';
   const actionsFor = (segment: Segment) => segmentActions({ segment, segments: status?.snapshot.segments ?? [], checkedIds: selectedIds, speech, speechFailed, check: recordingCheck(segment.id), reason: actionReason, draftText: segmentDetail.draft?.id === segment.id ? segmentDetail.draft.text : undefined });
   const pauseInput = useRef<HTMLInputElement>(null);
@@ -721,7 +736,7 @@ export function App() {
   };
   const columns: ColDef<Segment>[] = [
     { headerName: '序号', field: 'order', width: orderWidth, cellClass: 'px-0!', headerClass: 'px-0! [&_.ag-header-cell-label]:justify-center!', cellRenderer: SegmentOrderCell,
-      cellRendererParams: { suppressMouseEventHandling: cellControlMouse, actionsFor, drag, segmentEditingBusy: segmentEditingBusy || !!speechLock } },
+      cellRendererParams: { suppressMouseEventHandling: cellControlMouse, actionsFor, drag, description } },
     { headerName: '文案', field: 'text', flex: 1, minWidth: compact ? 54 : 116, autoHeight: true, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: compact ? 'px-1!' : 'px-2!',
       cellRenderer: SegmentScriptCell,
       cellRendererParams: { query: searchOpen ? query : '', activeId: activeMatch, speechLock: scriptLock,
@@ -732,12 +747,12 @@ export function App() {
         return ['Enter', 'F2', 'Backspace', 'Delete'].includes(params.event.key) || params.event.key.length === 1;
       } },
     { headerName: '配音', colId: 'speech', width: speechWidth, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: compact ? 'px-1!' : 'px-2!', cellRenderer: SegmentSpeechCell,
-      cellRendererParams: { actionsFor, segmentEditingBusy, playing, listening: inlineAudio, player: audioPlayer, stop: stopAudio,
+      cellRendererParams: { actionsFor, description, playing, listening: inlineAudio, player: audioPlayer, stop: stopAudio,
         generate: requestSpeech, listen: toggleAudio, suppressMouseEventHandling: cellControlMouse,
         editPause: (expected: Segment, trigger: HTMLElement) => { rememberOrigin(trigger, 'pause'); setPauseEditor({ expected, value: String(expected.pause) }); },
         history: (id: string, trigger: HTMLElement) => { rememberOrigin(trigger, 'history'); setAudioHistory(id); } } },
     { headerName: narrow ? '素材' : '画面素材', colId: 'materials', width: narrow ? 46 : compact ? 66 : layout === 'medium' ? 112 : 128, cellClass: compact ? 'px-px!' : 'px-1!', headerClass: compact ? 'px-1!' : 'px-2!', cellRenderer: SegmentMaterialsCell,
-      cellRendererParams: { ...visualControls, actionsFor, segmentEditingBusy, suppressMouseEventHandling: cellControlMouse } },
+      cellRendererParams: { ...visualControls, actionsFor, description, suppressMouseEventHandling: cellControlMouse } },
     { headerName: '预览', colId: 'preview', width: layout === 'wide' ? 88 : narrow ? 36 : 40, pinned: 'right', lockPinned: true, cellClass: 'px-0!', headerClass: 'px-1!', headerComponent: SegmentPreviewHeader, cellRenderer: SegmentPreviewCell,
       cellRendererParams: { showLabel: layout === 'wide', previews: visualPreviews, previewCheck, connected: !serviceConnectionError, suppressMouseEventHandling: cellControlMouse,
         play: (task: ExportTask, trigger: HTMLButtonElement) => { rememberOrigin(trigger, 'preview'); reportOperation('preview'); setComposedPreview(task); } } },
@@ -808,32 +823,32 @@ export function App() {
         </div>
       </section>}
       <div className="flex flex-none items-center gap-2 max-[721px]:gap-1 max-[600px]:w-full">
-        <Button size="sm" aria-label="新增口播片段" className={`max-[800px]:has-[>svg]:px-2 disabled:pointer-events-auto ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={disabled} title={actionReason} onClick={() => { void addSegment(); }}><PlusIcon aria-hidden /><span>新增<span className="max-[321px]:hidden">口播片段</span></span></Button>
+        <Button size="sm" aria-label="新增口播片段" className="max-[800px]:has-[>svg]:px-2" disabled={disabled} aria-describedby={description} title={actionReason} onClick={() => { void addSegment(); }}><PlusIcon aria-hidden /><span>新增<span className="max-[321px]:hidden">口播片段</span></span></Button>
         <Button variant="ghost" size="sm" className="aria-expanded:bg-row-selected aria-expanded:text-primary max-[800px]:has-[>svg]:px-2" ref={tableFallback}
           title="查找文案（Ctrl+F / ⌘F）" aria-keyshortcuts="Control+f Meta+f" aria-expanded={searchOpen} aria-controls="segment-search"
           onClick={() => { if (searchOpen) searchInput.current?.select(); else { setSearchOpen(true); locate(query, 1, true); } }}><MagnifyingGlassIcon aria-hidden className="min-[600px]:max-[721px]:hidden max-[361px]:hidden" />查找</Button>
-        <Button variant="outline" size="sm" title="导出全片，查找与勾选不改变范围" className="disabled:pointer-events-auto max-[800px]:has-[>svg]:px-2 max-[600px]:ml-auto" disabled={!status || !!error || exports.busy || !exports.exports || exports.exports.locked} aria-describedby="export-scope" onClick={() => { void exports.run(); }}><UploadIcon aria-hidden className="min-[600px]:max-[721px]:hidden max-[361px]:hidden" />导出全片</Button>
+        <Button variant="outline" size="sm" title={exportReason || '导出全片，查找与勾选不改变范围'} className="max-[800px]:has-[>svg]:px-2 max-[600px]:ml-auto" disabled={!!exportReason} aria-describedby={exportReason ? `export-scope ${description ?? 'export-reason'}` : 'export-scope'} onClick={() => { void exports.run(); }}><UploadIcon aria-hidden className="min-[600px]:max-[721px]:hidden max-[361px]:hidden" />导出全片</Button>
         <Button variant="ghost" size="icon-sm" ref={moreButton} aria-label="更多" title="更多操作" aria-haspopup="dialog" aria-expanded={detail === 'more'} onClick={event => openDetail('more', event.currentTarget)}><DotsHorizontalIcon aria-hidden /></Button>
       </div>
-      {speechLock && <p role="status" className="m-0 basis-full rounded-md bg-muted px-2 py-1 text-sm text-foreground">{speechLock}</p>}
+      <p id="project-restriction" role="status" aria-atomic="true" className={`m-0 basis-full rounded-md px-2 py-1 text-sm tabular-nums empty:sr-only ${connection || progress?.warning ? 'bg-warning-surface text-warning' : 'bg-row-selected text-running'}`}>{lock}</p>
     </header>
+    {exportReason && !description && <p id="export-reason" className="sr-only">{exportReason}</p>}
     <p id="export-scope" className="sr-only">全片导出：查找与勾选不改变范围</p>
     {detail === 'more' && <DetailPanel title="更多操作" className="w-[360px] gap-2 p-4" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
       <div className="flex flex-col gap-1 border-t border-input pt-2 [&_button]:h-10 [&_button]:justify-start [&_button]:gap-3 [&_button]:px-2 [&_button>svg:first-child]:text-primary [&_button>svg:last-child]:text-muted-foreground">
-        <Button variant="ghost" className="disabled:pointer-events-auto" disabled={disabled} title={actionReason} onClick={() => setDetail('paste')}><ClipboardIcon aria-hidden />粘贴多行文案<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
+        <Button variant="ghost" className="disabled:pointer-events-auto" disabled={disabled} title={actionReason} aria-describedby={description} onClick={() => setDetail('paste')}><ClipboardIcon aria-hidden />粘贴多行文案<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" disabled={!speech || speechFailed} onClick={() => setDetail('voice')}><SpeakerLoudIcon aria-hidden />声音设置<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
         <Button variant="ghost" disabled={!status || !!serviceConnectionError} onClick={() => { rememberOrigin(moreButton.current!, 'settings'); closeDetail(); setExportSettingsOpen(true); }}><GearIcon aria-hidden />导出设置<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
-        <Button variant="ghost" onClick={() => setDetail('tasks')}><ListBulletIcon aria-hidden />任务记录<ChevronRightIcon className="ml-auto" aria-hidden /></Button>
       </div>
     </DetailPanel>}
     {detail === 'voice' && speech && <VoicePanel speech={speech} disabled={disabled || speechFailed} reason={speechFailed ? '配音核对失败，正在自动重试。' : actionReason} busy={editState.busy}
       error={operationErrors.voice} onChange={voice => { void changeVoice(voice); }}
       onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
-    {detail === 'tasks' && <DetailPanel title="任务记录" closeLabel="关闭任务记录" className="w-[600px]" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
+    {detail === 'tasks' && <DetailPanel title="任务详情" closeLabel="关闭任务详情" className="w-[600px]" onClose={closeDetail} restoreFocus={returnFocus.current.detail}>
       <div className="space-y-4">
-        <TaskDetails speechCheck={speechCheck} previewCheck={previewCheck} progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks} visualPreviews={visualPreviews}
+        <TaskDetails description={description} speechCheck={speechCheck} previewCheck={previewCheck} progress={progress} speechProblems={speechProblems} exportProblems={exportProblems} exportTasks={exportTasks} visualPreviews={visualPreviews}
           segments={segments} cancel={id => { void exports.run(id); }} cancelBusy={exports.busy}
-          errors={[operationErrors.speech, exports.operationError, exports.connectionError].filter((message): message is string => !!message)}
+          errors={[operationErrors.speech, exports.operationError, exportError].filter((message): message is string => !!message)}
           retry={requestSpeech} retryReason={segment => actionsFor(segment).generate.reason} />
       </div>
     </DetailPanel>}
@@ -841,20 +856,20 @@ export function App() {
       error={operationErrors.project ?? ''} onChange={setPaste}
       onSubmit={() => { void segmentDetail.perform(() => organize({ changes: [{ kind: 'paste', text: paste }] })); }}
       onClose={closeDetail} restoreFocus={returnFocus.current.detail} />}
-    {exportSettingsOpen && status && !serviceConnectionError && <ExportSettingsPanel restoreFocus={returnFocus.current.settings} editing={editing} status={status} onStatus={setStatus} onError={message => reportOperation('settings', message)} onClose={() => focusReturns.close(returnFocus.current.settings, () => setExportSettingsOpen(false))} />}
+    {exportSettingsOpen && status && !serviceConnectionError && <ExportSettingsPanel restriction={lock} restoreFocus={returnFocus.current.settings} editing={editing} status={status} onStatus={setStatus} onError={message => reportOperation('settings', message)} onClose={() => focusReturns.close(returnFocus.current.settings, () => setExportSettingsOpen(false))} />}
     {inlineAudio && <audio ref={audioPlayer} key={inlineAudio.url} src={inlineAudio.url} autoPlay onPlay={() => setPlaying(inlineAudio.taskId)} onPause={() => setPlaying(null)} onEnded={() => { setPlaying(null); setInlineAudio(null); }} onError={audioError} />}
     <AlertDialog open={!!speechRetry} onOpenChange={open => { if (!open) closeSpeechRetry(); }}>
       <AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); returnFocus.current.retry(); }}>
         <AlertDialogTitle>重试配音？</AlertDialogTitle>
-        <AlertDialogDescription className="rounded-md bg-warning-surface p-3 text-warning">上次配音结果未知，可能已计费。请核对任务记录后决定是否重新提交。</AlertDialogDescription>
-        <div className="flex justify-end gap-2"><AlertDialogCancel>取消</AlertDialogCancel><Button disabled={disabled} onClick={() => { closeSpeechRetry(); if (speechRetry) void generateSpeech(speechRetry.segmentId, speechRetry); }}>确认重试</Button></div>
+        <AlertDialogDescription className="rounded-md bg-warning-surface p-3 text-warning">上次配音结果未知，可能已计费。请核对任务详情后决定是否重新提交。</AlertDialogDescription>
+        <div className="flex justify-end gap-2"><AlertDialogCancel>取消</AlertDialogCancel><Button disabled={disabled} aria-describedby={description} title={actionReason} onClick={() => { closeSpeechRetry(); if (speechRetry) void generateSpeech(speechRetry.segmentId, speechRetry); }}>确认重试</Button></div>
       </AlertDialogContent>
     </AlertDialog>
     {audioHistory && <AudioHistoryPanel check={speechCheck} segmentId={audioHistory} order={historySegment?.order} speech={speech} retry={trigger => requestSpeech(audioHistory, trigger)} retryReason={historySegment ? actionsFor(historySegment).generate.reason : '片段已删除'} onClose={() => focusReturns.close(returnFocus.current.history, () => setAudioHistory(null))} restoreFocus={returnFocus.current.history} />}
     {pauseEditor && <DetailPanel title="开口前停顿" className="w-[400px]" description={pauseEditor.error ? undefined : `片段 ${pauseEditor.expected.order} · 0～5 秒，最多两位小数`} closeDisabled={segmentEditingBusy} onClose={closePause} restoreFocus={returnFocus.current.pause}
       footer={<>
         <Button variant="outline" disabled={segmentEditingBusy} onClick={closePause}>取消</Button>
-        <Button type="submit" form="pause-form" disabled={disabled}>保存</Button>
+        <Button type="submit" form="pause-form" disabled={disabled} aria-describedby={description} title={actionReason}>保存</Button>
       </>}>
       {pauseEditor.error && <p id="pause-error" role="alert" className="m-0 text-sm leading-5 text-destructive">{pauseEditor.error}</p>}
       <form id="pause-form" onSubmit={event => { event.preventDefault(); savePause(); }}>
@@ -1045,7 +1060,7 @@ export function App() {
       {(() => {
         const menu = segmentRowMenu(segmentActions({ segment: rowMenu.anchor, segments: rowMenu.targets, checkedIds: rowMenu.targets.map(item => item.id), reason: actionReason }), rowMenu.anchor.order);
         return <><div className="mx-1 mb-1 border-b border-input px-1 py-1.5 text-xs font-medium text-muted-foreground">{menu.scope}</div>
-          {menu.items.map(item => <ContextMenuItem key={item.key} variant={item.key === 'delete' ? 'destructive' : 'default'} aria-label={item.label} aria-description={item.reason || undefined} disabled={!item.enabled} title={item.reason} onSelect={() => { if (item.key === 'delete') requestDelete(); else void insertRelative(item.key); }}>
+          {menu.items.map(item => <ContextMenuItem key={item.key} variant={item.key === 'delete' ? 'destructive' : 'default'} aria-label={item.label} aria-describedby={description} aria-description={item.reason || undefined} disabled={!item.enabled} title={item.reason} onSelect={() => { if (item.key === 'delete') requestDelete(); else void insertRelative(item.key); }}>
             {item.key === 'delete' ? <TrashIcon aria-hidden /> : item.key === 'before' ? <ArrowUpIcon aria-hidden /> : <ArrowDownIcon aria-hidden />}
             <span>{item.label}{item.reason && <span className="block text-xs text-muted-foreground">{item.reason}</span>}</span>
           </ContextMenuItem>)}</>;
@@ -1059,12 +1074,12 @@ export function App() {
       <Button variant="outline" onClick={() => { void segmentDetail.discard(); setDeletedDraftOpen(false); }}>放弃草稿</Button>
     </section></DetailPanel>}
     <footer ref={statusFooter} className="relative flex-none pt-1 text-xs text-muted-foreground [&_button]:px-2 [&_button]:text-xs [&_p]:m-0 [&_p]:wrap-anywhere" aria-label="项目状态">
-      {segmentDetail.acquiring && <span role="status" className="pointer-events-none absolute right-2 bottom-full z-10 rounded bg-background px-1 shadow-sm">正在取得修改权</span>}
+      {editReason && <span id="edit-reason" role="status" className="pointer-events-none absolute right-2 bottom-full z-10 rounded bg-background px-1 shadow-sm">{editReason}</span>}
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 max-[600px]:gap-x-1">
         {selectedIds.length > 0 && <>
           <span className="flex-none rounded-md bg-row-selected px-2 py-1 font-medium text-primary tabular-nums" aria-label="勾选范围" aria-live="polite">已勾选 {selectedIds.length} 条</span>
           <Button variant="ghost" size="sm" onClick={() => grid.current?.deselectAll()}>清空勾选</Button>
-          <Button variant="ghost" size="sm" className={`text-destructive hover:bg-error-surface hover:text-destructive ${segmentEditingBusy ? 'disabled:opacity-100' : ''}`} disabled={!checkedAction?.enabled} title={checkedAction?.reason} onClick={event => {
+          <Button variant="ghost" size="sm" className="text-destructive hover:bg-error-surface hover:text-destructive" disabled={!checkedAction?.enabled} aria-describedby={description} title={checkedAction?.reason} onClick={event => {
             if (!status) return;
             setDeleteTargets({ targets: structuredClone(segments.filter(item => checkedAction?.ids.includes(item.id))), origin: focusReturns.capture(event.currentTarget) });
           }}><TrashIcon aria-hidden className="max-[481px]:hidden" />删除已勾选</Button>
@@ -1076,16 +1091,13 @@ export function App() {
           else segmentDetail.returnToDraft();
         }}>回到草稿</Button>}
         {segmentDetail.draft && segmentDetail.draftError && !segmentDetail.deleted && <>
-          {segmentDetail.draft.phase !== 'blocked' && <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving || bindingUnavailable} className="bg-row-selected text-primary" onClick={segmentDetail.saveAndExit}>保存并退出</Button>}
+          {segmentDetail.draft.phase !== 'blocked' && <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving || bindingUnavailable || !!lock} title={lock} aria-describedby={description} className="bg-row-selected text-primary" onClick={segmentDetail.saveAndExit}>保存并退出</Button>}
           <Button variant="ghost" size="sm" onClick={() => { void navigator.clipboard.writeText(segmentDetail.draft!.text).catch(failed); }}>复制草稿</Button>
           <Button variant="ghost" size="sm" disabled={composing || segmentDetail.saving} className="text-destructive hover:text-destructive" onClick={segmentDetail.discard}>放弃草稿</Button>
         </>}
-        {progress.length > 0 && <span role="status" className="rounded-md bg-row-selected px-2 py-1 font-medium text-running tabular-nums">{progress.map(task => task.label).join(' · ')}</span>}
         <div className={`flex min-w-0 grow items-center justify-between gap-1 ${speechProblems.length ? 'basis-full' : ''}`}>
-          <div role="status" className="min-w-0">
-            {speechProblems.length > 0 && <Button variant="ghost" size="sm" className="min-w-8 max-w-full text-destructive hover:text-destructive" onClick={event => openDetail('tasks', event.currentTarget)}>
-              <span className="truncate">配音异常 {speechProblems.length} 项{speechProblems.some(({ task }) => task.state === 'unknown') ? ' · 结果未知，可能已计费' : ' · 生成失败'}</span>
-            </Button>}
+          <div role="status" className="flex min-w-0 items-center text-destructive">
+            {speechProblems.length > 0 && <span className="flex min-h-8 items-center wrap-anywhere">配音异常 {speechProblems.length} 项 · {failures > 0 && `${failures} 项失败`}{failures > 0 && interrupted > 0 && '，'}{interrupted > 0 && `${interrupted} 项中断，结果未知，可能已计费`}</span>}
           </div>
           <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" onClick={event => openDetail('tasks', event.currentTarget)}><ListBulletIcon aria-hidden />任务详情</Button>
         </div>
@@ -1098,11 +1110,11 @@ export function App() {
       {previewFailed && <p role="status" className="text-warning">片段合成预览核对失败，正在自动重试。</p>}
       {panelUpdateError && <p role="alert">{panelUpdateError}</p>}
       {versionMismatch && <p role="alert" className="text-destructive">{versionIssue}</p>}
-      {(error || segmentDetail.draftError || Object.values(operationErrors).some(Boolean) || exports.connectionError || exports.operationError || exportProblems.length > 0 || selectionState.includes('断开')) && <div className="mt-1 max-h-[22dvh] overflow-auto rounded-md border-l-2 border-destructive bg-error-surface px-3 py-1.5 leading-5 text-destructive" aria-label="操作异常">
+      {(error || segmentDetail.draftError || Object.values(operationErrors).some(Boolean) || exportError || exports.operationError || exportProblems.length > 0 || selectionState.includes('断开')) && <div className="mt-1 max-h-[22dvh] overflow-auto rounded-md border-l-2 border-destructive bg-error-surface px-3 py-1.5 leading-5 text-destructive" aria-label="操作异常">
         {error && <p role="alert">{error}</p>}
         {segmentDetail.draftError && <p role="alert">{segmentDetail.draftError}</p>}
         {Object.entries(operationErrors).filter(([, message]) => message).map(([kind, message]) => <p key={kind} role="alert">{message}</p>)}
-        {exports.connectionError && <p role="alert">{exports.connectionError}</p>}
+        {exportError && <p role="alert">{exportError}</p>}
         {exports.operationError && <p role="alert">{exports.operationError}</p>}
         {exportProblems.length > 0 && <p role="alert">导出或合成异常 {exportProblems.length} 项，请查看任务详情</p>}
         {selectionState.includes('断开') && <p role="alert">{selectionState} <Button variant="outline" size="sm" className="border-input text-foreground px-1.5 py-0.5 text-xs" onClick={() => setConnectionVersion(version => version + 1)}>重新连接勾选</Button></p>}

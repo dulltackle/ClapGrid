@@ -19,19 +19,19 @@ export function VoicePanel({ speech, disabled, busy, reason, error, onChange, on
     <div className="grid grid-cols-2 gap-3 max-[360px]:grid-cols-1"
       onChangeCapture={event => { if (event.target instanceof HTMLSelectElement) focusTarget.current = event.target; }}>
       <label className="flex min-w-0 flex-col gap-1 text-sm">统一音色
-        <NativeSelect aria-label="统一音色" disabled={disabled} value={speech.voice.speaker} onChange={event => onChange({ ...speech.voice, speaker: event.target.value as Voice['speaker'] })}>
+        <NativeSelect aria-label="统一音色" disabled={disabled} title={reason} aria-describedby={reason ? 'voice-restriction' : undefined} value={speech.voice.speaker} onChange={event => onChange({ ...speech.voice, speaker: event.target.value as Voice['speaker'] })}>
           <option value="zh_female_vv_uranus_bigtts">vivi 2.0</option>
           <option value="zh_female_santongyongns_saturn_bigtts">流畅女声</option>
           <option value="zh_male_ruyayichen_saturn_bigtts">儒雅逸辰</option>
         </NativeSelect>
       </label>
       <label className="flex min-w-0 flex-col gap-1 text-sm">统一语速
-        <NativeSelect aria-label="统一语速" disabled={disabled} value={speech.voice.speechRate} onChange={event => onChange({ ...speech.voice, speechRate: Number(event.target.value) })}>
+        <NativeSelect aria-label="统一语速" disabled={disabled} title={reason} aria-describedby={reason ? 'voice-restriction' : undefined} value={speech.voice.speechRate} onChange={event => onChange({ ...speech.voice, speechRate: Number(event.target.value) })}>
           {Array.from({ length: 151 }, (_, index) => index - 50).map(rate => <option key={rate} value={rate}>{(1 + rate / 100).toFixed(2)} 倍</option>)}
         </NativeSelect>
       </label>
     </div>
-    {(busy || reason) && <p role="status" className="text-sm text-muted-foreground">{busy ? '正在保存声音设置…' : reason}</p>}
+    {(busy || reason) && <p id="voice-restriction" role="status" className="text-sm text-muted-foreground">{busy ? '正在保存声音设置…' : reason}</p>}
     {error && <p role="alert" className="rounded-md bg-error-surface p-2 text-sm text-destructive">{error}</p>}
     <div className="space-y-1 rounded-lg bg-muted p-3 text-xs leading-5 text-muted-foreground">
       <p>使用 TokenDance seed-tts-2.0 生成配音可能产生费用。</p>
