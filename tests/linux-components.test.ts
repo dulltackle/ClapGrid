@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { rmSync, symlinkSync, writeFileSync, existsSync, mkdirSync, readlinkSync, readdirSync, unlinkSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pageBrowserVersion } from '../src/business/page-browser.js';
 
 type Resources = Pick<ResourceFixtures, 'command' | 'createDirectory'> & Pick<TestContext, 'skip' | 'annotate'>;
 
@@ -28,13 +29,7 @@ test('组件缺失时检查返回可重试的明确错误，不尝试启动服�
   assert.match(result.stderr, /install/);
 });
 
-test('Linux open 自检一次后进入启动，缺组件只提示另行安装', async ({ command, createDirectory }) => {
-  const root = createDirectory(join(tmpdir(), 'clapgrid-open-'));
-  const env = { ...process.env, PATH: root, CLAPGRID_RUNTIME_HOME: root };
-  const missing = await command('/bin/bash', [script, 'open'], { env, encoding: 'utf8' });
-  assert.equal(missing.status, 10);
-  assert.match(missing.stderr, /未启动服务.*install/);
-  assert.deepEqual(readdirSync(root), []);
+function runtimeProbes(root: string) {
   const probe = (file: string, body: string) => writeFileSync(join(root, file), `#!/bin/bash
 echo "${file} $*" >> "$CLAPGRID_RUNTIME_HOME/calls"
 ${body}\n`, { mode: 0o755 });
@@ -42,8 +37,19 @@ ${body}\n`, { mode: 0o755 });
   probe('ffmpeg', 'if [[ $2 == -encoders ]]; then echo " libx264 mpeg4 libvpx libvorbis ffv1 aac "; else echo " font <string>"; fi');
   probe('ffprobe', 'exit 0');
   probe('fc-list', 'echo Noto');
-  probe('chrome-headless-shell', 'echo "Google Chrome for Testing 156.0.8078.4"');
-  const result = await command('/bin/bash', [script, 'open'], { env: { ...env, CLAPGRID_HEADLESS_SHELL: '' }, encoding: 'utf8' });
+  return probe;
+}
+
+test('Linux open 自检一次后进入启动，缺组件只提示另行安装', async ({ command, createDirectory }) => {
+  const root = createDirectory(join(tmpdir(), 'clapgrid-open-'));
+  const env = { ...process.env, PATH: root, CLAPGRID_RUNTIME_HOME: root, CLAPGRID_HEADLESS_SHELL: '' };
+  const missing = await command('/bin/bash', [script, 'open'], { env, encoding: 'utf8' });
+  assert.equal(missing.status, 10);
+  assert.match(missing.stderr, /未启动服务.*install/);
+  assert.deepEqual(readdirSync(root), []);
+  const probe = runtimeProbes(root);
+  probe('chrome-headless-shell', `echo "Google Chrome for Testing ${pageBrowserVersion}"`);
+  const result = await command('/bin/bash', [script, 'open'], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), 'open');
   const calls = readFileSync(join(root, 'calls'), 'utf8').split('\n');
@@ -230,14 +236,22 @@ test('check 使用用户目录的媒体组件，系统已有的可用组件仍�
   assert.match(system.stdout, /跳过安装/);
 });
 
-test('缺少固定版本 Headless Shell 时 check 返回 10，错误版本不能复用', async ({ command, createDirectory }) => {
+test('Linux check 拒绝错误版本，继续查找用户目录中符合产品版本的 Headless Shell', async ({ command, createDirectory }) => {
   const root = createDirectory(join(tmpdir(), 'clapgrid-headless-'));
-  const wrong = join(root, 'chrome-headless-shell');
-  writeFileSync(wrong, '#!/bin/bash\necho "Google Chrome for Testing 1.0.0.0"\n', { mode: 0o755 });
-  for (const executable of [join(root, 'missing'), wrong]) {
-    const result = await command('/bin/bash', [script, 'check'], { env: { ...process.env, CLAPGRID_RUNTIME_HOME: root, CLAPGRID_HEADLESS_SHELL: executable }, encoding: 'utf8' });
-    assert.equal(result.status, 10); assert.match(result.stderr, /Chrome Headless Shell 156.0.8078.4/);
+  const probe = runtimeProbes(root);
+  const check = (name: string) => command('/bin/bash', [script, 'check'], {
+    env: { ...process.env, PATH: root, CLAPGRID_RUNTIME_HOME: root, CLAPGRID_HEADLESS_SHELL: join(root, name) }, encoding: 'utf8',
+  });
+  probe('wrong', `echo "Google Chrome for Testing ${pageBrowserVersion}0"`);
+  for (const name of ['missing', 'wrong']) {
+    const result = await check(name);
+    assert.equal(result.status, 10);
+    assert.ok(result.stderr.includes(`Chrome Headless Shell ${pageBrowserVersion}、`), result.stderr);
   }
+  mkdirSync(join(root, 'browser'));
+  probe('browser/chrome-headless-shell', `echo "Google Chrome for Testing ${pageBrowserVersion}"`);
+  const result = await check('wrong');
+  assert.equal(result.status, 0, result.stderr);
 });
 
 installTest('Headless Shell 摘要不匹配时不发布，保留旧组件并允许重试', async ({ command, createDirectory, skip }) => {

@@ -34,4 +34,6 @@ main 的 GitHub 分支保护要求通过 PR 合并，`check` 与 `process-trace`
 
 只有构建镜像时访问 Ubuntu 软件源。检查作业按摘要从 GHCR 拉取镜像，使用只读包权限；在当前源码上运行 `npm ci`，并试启动镜像里的渲染浏览器。Vitest 以与托管 runner 工作区 UID 一致的普通用户运行，以保留只读文件等权限断言。只有 `process-trace` 作业授予 `SYS_PTRACE`，它仍执行真实进程追踪与 FFmpeg 正向对照。
 
-升级依赖时，先更新 Dockerfile 中对应的版本和摘要。将镜像定义推到仓库内 `ci-image/` 分支以构建，或从 `main` 手动运行[镜像发布工作流](../../.github/workflows/test-image.yml)。构建通过浏览器、媒体工具、字体和 strace 检查后发布；用运行摘要给出的 `ghcr.io/…@sha256:…` 同步替换两个检查工作流里的镜像引用。最后在 PR 的同一候选提交确认 `check` 与 `process-trace` 均通过。PR 本身不构建或写入注册表。
+构建时通过 BuildKit 的 `business` 命名上下文挂载 [page-browser.ts](../../src/business/page-browser.ts)，从中读取 Headless Shell 的版本与修订号。升级时同步维护 Dockerfile 的归档摘要及独立 Linux 安装脚本的版本和各架构摘要。[发布和消费共用的检查](../../scripts/ci/test-image/check-page-browser.ts)按渲染进程的规则选择文件。选中路径和真实路径都必须指向 `/ms-playwright` 下预定的修订号与架构。核对 `--version` 后显式启动该文件，核对 `browser.version()` 并关闭。失败时检查日志中的路径、版本和失败阶段，禁止补装或回退。详见 [ADR0031](../adr/0031-ci-page-browser.md)。
+
+将镜像定义推到仓库内 `ci-image/` 分支以构建，或从 `main` 手动运行[镜像发布工作流](../../.github/workflows/test-image.yml)。安装锁定依赖后，源码和依赖只在验收时临时挂载。普通用户在 `--network=none` 容器中检查媒体工具、字体和两种浏览器，运行[正式包测试](../../tests/page-package.test.ts)，通过回环服务生成片段合成预览并核对视频像素。仅独立的 strace 检查容器授予 `SYS_PTRACE`。全部通过才推送同一候选镜像。用运行摘要给出的 `ghcr.io/…@sha256:…` 同步替换 Vitest、Playwright 和进程追踪的三处引用。最后在 PR 的同一候选提交确认 `check` 与 `process-trace` 均通过。PR 本身不构建或写入注册表。

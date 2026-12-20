@@ -109,7 +109,7 @@ xml_text() {
 }
 
 missing() {
-  echo '运行组件缺失或不兼容：需要 Chrome Headless Shell 156.0.8078.4、Node.js >=22.13（含 SQLite）、FFmpeg/ffprobe（含视频编码及支持字体名称的 drawtext）、Fontconfig 及中文字体。本次未启动服务；由 Codex 经宿主许可执行 install 后重试。' >&2
+  echo "运行组件缺失或不兼容：需要 Chrome Headless Shell ${headless_shell_version}、Node.js >=22.13（含 SQLite）、FFmpeg/ffprobe（含视频编码及支持字体名称的 drawtext）、Fontconfig 及中文字体。本次未启动服务；由 Codex 经宿主许可执行 install 后重试。" >&2
   exit 10
 }
 

@@ -2,7 +2,7 @@
 
 日期：2026-12-19
 
-状态：已采纳，待实施。关联 [#405](https://github.com/dulltackle/ClapGrid/issues/405)，补充 [ADR0015](0015-page-rendering.md)。
+状态：已采纳。关联 [#405](https://github.com/dulltackle/ClapGrid/issues/405)，补充 [ADR0015](0015-page-rendering.md)。
 
 同一环境可能有多份 Chrome Headless Shell。即使其中一份能正常渲染，也无法证明镜像预装的文件可用。例如，用户目录中的同版本副本可能掩盖镜像缺少目标文件的问题。
 

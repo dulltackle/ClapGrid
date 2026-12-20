@@ -1,10 +1,10 @@
 import { chromium, type Browser } from 'playwright-core';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { constants, openSync, readFileSync, fstatSync, closeSync, createReadStream } from 'node:fs';
 import { join } from 'node:path';
-import { pageBrowserExecutable, pageBrowserVersion } from './page-browser.js';
+import { pageBrowserExecutable, readPageBrowserVersion, requirePageBrowserVersion } from './page-browser.js';
 import { subtitleStore } from './subtitles.js';
 import { mediaProcess } from './media-process.js';
 import { pageCueLimits, pageTexts, trackPageTexts } from './page-diagnostics.js';
@@ -110,7 +110,7 @@ const server = createServer((request, response) => {
 server.on('connect', (_request, socket) => { fail('页面禁止外部代理连接'); socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); });
 try {
   const executable = pageBrowserExecutable(chromium.executablePath());
-  if (!execFileSync(executable, ['--version'], { encoding: 'utf8', timeout: 10000 }).trim().endsWith(` ${pageBrowserVersion}`)) throw new Error(`页面浏览器版本必须为 ${pageBrowserVersion}`);
+  requirePageBrowserVersion(readPageBrowserVersion(executable));
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   chrome = spawn(executable, ['--headless', '--no-sandbox', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', `--proxy-server=${origin}`, '--proxy-bypass-list=127.0.0.1', '--disable-gpu', '--disable-webgl', '--disable-background-networking', '--disable-component-update', '--disable-extensions', '--no-first-run', '--disable-sync', '--disable-breakpad', '--force-color-profile=srgb', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`], { stdio: ['ignore', 'ignore', 'pipe'] });

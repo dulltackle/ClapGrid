@@ -30,14 +30,15 @@ RUN --mount=type=bind,from=playwright-core,target=/tmp/node_modules/playwright-c
     node --input-type=module -e 'import { preparePanelChromium } from "/tmp/panel-chromium.ts"; await preparePanelChromium({ replaceMismatch: true });'
 
 # 页面渲染使用独立的 Headless Shell。
-ARG HEADLESS_REVISION=1248
-ARG HEADLESS_VERSION=156.0.8078.4
 ARG HEADLESS_SHA256=c3e50596aef52c58f8fda3c6b3411c33d34c88b177b3ed1c2243359fd3b8ba20
-RUN set -eux; \
+RUN --mount=type=bind,from=business,source=page-browser.ts,target=/tmp/page-browser.ts \
+    set -eux; \
+    HEADLESS_VERSION="$(node -p "require('/tmp/page-browser.ts').pageBrowserVersion")"; \
+    HEADLESS_REVISION="$(node -p "require('/tmp/page-browser.ts').pageBrowserRevision")"; \
     curl -fsSL --retry 3 -o /tmp/headless.zip "https://storage.googleapis.com/chrome-for-testing-public/${HEADLESS_VERSION}/linux64/chrome-headless-shell-linux64.zip"; \
     echo "${HEADLESS_SHA256}  /tmp/headless.zip" | sha256sum -c -; \
     directory="$PLAYWRIGHT_BROWSERS_PATH/chromium_headless_shell-${HEADLESS_REVISION}"; \
     rm -rf "$directory"; \
     unzip -q /tmp/headless.zip -d "$directory"; \
     rm /tmp/headless.zip; \
-    "$directory/chrome-headless-shell-linux64/chrome-headless-shell" --version | grep -F "$HEADLESS_VERSION"
+    node --input-type=module -e 'import { readPageBrowserVersion, requirePageBrowserVersion } from "/tmp/page-browser.ts"; requirePageBrowserVersion(readPageBrowserVersion(process.argv[1]));' "$directory/chrome-headless-shell-linux64/chrome-headless-shell"
