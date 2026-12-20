@@ -3,7 +3,7 @@ name: 构建并发布 CI 测试镜像
 on:
   push:
     branches: ['ci-image/**']
-    paths: ['scripts/ci/test-image/**', '.github/workflows/test-image.yml', 'package-lock.json']
+    paths: ['scripts/ci/test-image/**', 'src/business/page-browser.ts', '.github/workflows/test-image.yml', 'package-lock.json']
   workflow_dispatch:
 
 permissions:
@@ -23,21 +23,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 准备锁文件对应的 playwright-core
-        run: npm ci --omit=dev --ignore-scripts
-      - name: 构建并检查测试镜像
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+      - name: 安装锁定依赖
+        run: npm ci
+      - name: 构建测试镜像
         run: |
           docker build --platform linux/amd64 --tag "$IMAGE:$GITHUB_SHA" \
-            --build-context playwright-core=./node_modules/playwright-core scripts/ci/test-image
-          docker run --rm --init --cap-add=SYS_PTRACE "$IMAGE:$GITHUB_SHA" bash -euc '
+            --build-context playwright-core=./node_modules/playwright-core \
+            --build-context business=./src/business scripts/ci/test-image
+      - name: 普通用户断网检查预装浏览器及正式包片段合成预览
+        run: |
+          docker run --rm --init --network=none --shm-size=1g \
+            --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --volume "$PWD:/workspace" --workdir /workspace "$IMAGE:$GITHUB_SHA" bash -euc '
             set -o pipefail
+            test "$(id -u)" -ne 0
             ffmpeg -version
             ffprobe -version
             fc-list :lang=zh family | grep -F "Noto Sans CJK"
-            "$PLAYWRIGHT_BROWSERS_PATH"/chromium-*/chrome-linux64/chrome --headless --no-sandbox --disable-dev-shm-usage --dump-dom "data:text/html,clapgrid" | grep -F clapgrid
-            "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell --no-sandbox --dump-dom "data:text/html,clapgrid" | grep -F clapgrid
-            strace -f -o /tmp/clapgrid.trace node -e ""
+            node --import tsx scripts/ci/test-image/check-page-browser.ts
+            node --input-type=module -e "import { preparePanelChromium } from \"./scripts/ci/test-image/panel-chromium.ts\"; await preparePanelChromium();"
+            node_modules/.bin/vitest run tests/page-package.test.ts
           '
+      - name: 独立检查进程追踪
+        run: |
+          docker run --rm --init --network=none --cap-add=SYS_PTRACE "$IMAGE:$GITHUB_SHA" \
+            strace -f -o /tmp/clapgrid.trace node -e ""
       - name: 发布镜像并记录固定摘要
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -44,13 +44,4 @@ runs:
         CLAPGRID_CI_LOG_DIR: ${{ inputs.log-directory }}
       run: |
         set -o pipefail
-        node --input-type=module -e '
-          import { chromium } from "playwright-core";
-          import { pageBrowserVersion } from "./src/business/page-browser.ts";
-          const browser = await chromium.launch();
-          try {
-            const version = browser.version();
-            if (version !== pageBrowserVersion) throw new Error(`CI 镜像中的页面渲染浏览器为 ${version}，需要 ${pageBrowserVersion}`);
-            console.log(`Chromium Headless Shell ${version}`);
-          } finally { await browser.close(); }
-        ' 2>&1 | tee -a "$CLAPGRID_CI_LOG_DIR/environment.log"
+        node --import tsx scripts/ci/test-image/check-page-browser.ts 2>&1 | tee -a "$CLAPGRID_CI_LOG_DIR/environment.log"
