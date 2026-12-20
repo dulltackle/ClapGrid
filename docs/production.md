@@ -10,14 +10,16 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
 
 ## 清单字段
 
-先按[基础清单和制作卡示例](#清单与制作卡)填写，必填项与取值范围见[结构校验](../scripts/production/schema.mjs)。按任务补充信息。
+以下命令都校验[基础清单结构](../scripts/production/schema.mjs)，再按各自用途读取清单。
 
-- `check` 核对制作源、配音和媒体。尺寸、帧率与各片段帧长也用于[比较渲染参数](production-impact.md#渲染参数基线)。
-- [`impact`](production-impact.md) 读取 `dependencies` 核对实际依赖。片段可用 `assets` 列出装配使用的额外素材，用 `lastFrame` 指向从实际装配输出提取的末帧，用 `transitions` 列出装配消费的转场输出。
-- [`evidence`](production-evidence.md) 通过 `evidence` 路径读取项目内审阅记录。
-- [`pack` 与 `verify-package`](production-package.md#清单成员) 按 `files` 核对交付成员。作者须列入实际引用的文件，包括上述可选素材。
+- **媒体检查**用 [`check`](#清单与制作卡) 核对制作卡映射、类型配置、帧长、音视频及配音误差。
+- **局部重制**用 [`impact`](production-impact.md) 核对 `dependencies` 中的[实际依赖](production-impact.md#记录实际使用的关系)与[渲染参数基线](production-impact.md#渲染参数基线)。
+- **审阅证据**用 [`evidence`](production-evidence.md) 核对 `evidence` 指向的项目内审阅记录 JSON。声明后，`impact` 也会复核受影响的证据。
+- **交付归档**用 [`pack` 和 `verify-package`](production-package.md) 生成与核对交付包。作者须在 `files` 中列出[清单成员](production-package.md#清单成员)、分类和摘要，工具发现遗漏时不会自动补齐。
 
-所有命令都按[项目文件引用](../scripts/production/project-file-references.mjs)防止报告覆盖原件，包括以 `video.md` 为输入的 `init` 和 `refs`。保护范围还包括历史引用，不能直接用作入包清单。
+片段可用 `assets` 列出装配使用的额外素材，用 `lastFrame` 指向从实际装配输出提取的末帧，用 `transitions` 列出装配消费的转场输出。均使用项目内相对路径。
+
+这三类文件一经声明，`impact` 要核对对应节点和依赖关系，归档时也须列入 `files`。所有命令的[报告路径保护](../scripts/production/project-file-references.mjs)还覆盖历史引用，防止报告覆盖原件。受保护的路径未必是当前依赖或必需入包的文件。`init` 和 `refs` 的业务输入仍是 `video.md`。
 
 ## 清单与制作卡
 

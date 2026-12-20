@@ -67,9 +67,9 @@ npm run plugin:build
 - 片段改稿用 `clapgrid_prepare_edit`、`clapgrid_modify`。
 - 画面编排用 `clapgrid_visual_context`、`clapgrid_preview_segment`。
 - 配音用 `clapgrid_submit_speech`、`clapgrid_speech_status`。
-- 全片导出用 `clapgrid_set_background_music`、`clapgrid_submit_export`、`clapgrid_export_status`。
+- 全片导出用 `clapgrid_export_settings`、`clapgrid_set_background_music`、`clapgrid_submit_export`、`clapgrid_export_status`。
 
-业务规则见[修改权与任务锁](docs/product-contract.md#修改权与任务锁)和[表格与业务 MCP 的反馈](docs/product-contract.md#表格与业务-mcp-的反馈)。
+设置背景乐前先读取当前导出设置。业务规则见[修改权与任务锁](docs/product-contract.md#修改权与任务锁)和[表格与业务 MCP 的反馈](docs/product-contract.md#表格与业务-mcp-的反馈)。
 
 `npm run plugin:build` 将 `plugins/clapgrid/` 的插件源与服务、MCP 及面板打包到 `dist/plugin/clapgrid/`。将完整目录接入个人插件市场并安装后，在新对话使用 `open-clapgrid`。安装与宿主验证见[本机插件交付](docs/agents/plugin-delivery.md)。
 
@@ -83,7 +83,7 @@ npm run plugin:build
 
 在「更多 → 导出设置」选择「编辑设置」，调整编码、帧率或导入背景乐。保存后选择「导出全片」。设置随项目保存，下次导出生效。
 
-在页脚「任务详情」查看导出结果。若提示黑场，按全片时间回看涉及的片段，确认是否符合设计。旧任务可能没有检测结果。背景乐、预检、警告与取消规则见[全片导出](docs/product-contract.md#全片导出)。
+在页脚「任务详情」展开成功的导出，查看实测响度和真峰值。若提示黑场，按全片时间回看涉及的片段，确认是否符合设计。旧任务可能没有检测结果。背景乐、预检、警告与取消规则见[全片导出](docs/product-contract.md#全片导出)。
 
 ## 服务退出与中断恢复
 

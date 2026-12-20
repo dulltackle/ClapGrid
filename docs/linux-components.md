@@ -2,7 +2,7 @@
 
 首次打开或明确离线时，按[组件准备流程](../plugins/clapgrid/skills/open-clapgrid/references/linux.md)检查和补齐组件；日常在线重开按[打开流程](../plugins/clapgrid/skills/open-clapgrid/SKILL.md#日常快速重开)执行。本页说明组件来源与维护。
 
-版本、下载地址及摘要以 [Linux 安装入口](../plugins/clapgrid/scripts/runtime-linux.sh)为准，实际版本看 `check` 输出。分别复用系统中可用的 FFmpeg 和 ffprobe，避免补装其中一个时遮蔽另一个。设计依据见 [ADR0012](adr/0012-user-linux-components.md)。
+[Linux 安装与启动脚本](../plugins/clapgrid/scripts/runtime-linux.sh)固定下载地址、版本、SHA-256 和目录布局，`check` 输出实际使用的版本。按 [ADR0012](adr/0012-user-linux-components.md) 逐个复用兼容组件。ffmpeg 与 ffprobe 各用独立的 PATH 目录，补齐其一时不遮蔽另一项系统程序。
 
 ## 固定第三方来源
 
@@ -13,8 +13,13 @@
 
 因 BtbN 的[保留策略](https://github.com/BtbN/FFmpeg-Builds#release-retention-policy)会清理旧构建，[固定组件 Release](https://github.com/dulltackle/ClapGrid/releases/tag/linux-components-2026-10-21) 长期保存原包、对应 FFmpeg 及依赖源码、构建脚本、许可与摘要。源码分卷拼接见该 Release 说明。
 
-## 升级与排障
+## 浏览器选择与排障
 
-- [面板测试](agents/verification.md#开发检查)使用 Playwright 配套的完整 Chromium。[页面渲染](../src/business/page-browser.ts)要求指定版本的 Headless Shell。本机可用 `CLAPGRID_HEADLESS_SHELL` 指向同版文件。缺少系统共享库导致试运行失败时，按报错补齐后重试。
-- 升级渲染浏览器时同步更新独立安装脚本中的版本及两种架构的摘要，核对 [CI 镜像](testing/native-ci.md#测试镜像)的归档摘要。两处版本须一致，原因见 [ADR0031](adr/0031-ci-page-browser.md)。
-- 更换固定组件时保留相应源码、构建脚本与许可，核对两个架构的原包摘要，安装后试运行并检查媒体能力。容器结果与[实际宿主交付](agents/plugin-delivery.md)分别记录。
+- **面板测试**使用 Playwright 配套的完整 Chromium。版本依据、缓存排障与离线安装见[检查与验收](agents/verification.md#开发检查)。
+- **页面渲染**使用 Chrome Headless Shell。完整版本和修订号以[渲染源码](../src/business/page-browser.ts)为准，选型与用法见 [ADR0015](adr/0015-page-rendering.md) 和[页面图层](../plugins/clapgrid/skills/open-clapgrid/references/composition.md#页面图层)。Linux 插件依次检查 `CLAPGRID_HEADLESS_SHELL` 指定的文件、用户运行目录和 PATH，只接受版本匹配的文件。
+
+找不到可用的 Headless Shell 时，`check` 返回 10。执行 `install` 补齐组件，脚本会在安装前校验摘要并试运行。若缺少系统共享库导致试运行失败，`install` 返回 13。先补齐浏览器所需的共享库，再重试 `install` 并运行 `check` 核对版本。
+
+## 组件升级
+
+保留对应源码、构建脚本和许可，核对两个架构的原包摘要，安装后试运行并检查媒体能力。升级 Headless Shell 时按 [ADR0031](adr/0031-ci-page-browser.md) 同步核对渲染源码、独立安装脚本的固定版本和双架构摘要，以及 [CI 测试镜像](testing/native-ci.md#测试镜像)的归档摘要。容器结果与[实际 Codex 宿主验收](agents/plugin-delivery.md#完整插件更新)分开记录（[#219](https://github.com/dulltackle/ClapGrid/issues/219)）。
