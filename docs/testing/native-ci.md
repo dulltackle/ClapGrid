@@ -1,16 +1,8 @@
 # 原生 CI
 
-合并门槛、实际检出范围与失败判定见[检查与验收](../agents/verification.md#ci-完整验收)。[主检查](../../.github/workflows/check.yml)和[进程追踪](../../.github/workflows/process-trace.yml)共用[测试环境](../../.github/actions/test-environment/action.yml)。`process-trace` 用 strace 观察真实进程并以 FFmpeg 作正向对照，全套测试中的同名业务用例不能替代这项检查。
+合并条件见[检查与验收](../agents/verification.md#ci-完整验收)。[主检查](../../.github/workflows/check.yml)用原生分片缩短 PR 等待，代价是环境准备重复、各片耗时不均。调整并发须在 CI 实测，见 [ADR0017](../adr/0017-parallel-ci-jobs.md)。
 
-## 并发选择
-
-按 [ADR0017](../adr/0017-parallel-ci-jobs.md)，主检查以各作业重复准备环境的成本换取更短的 PR 等待时间。类型检查与生产构建在宿主 runner 上运行。测试使用框架原生 `--shard`，按文件路径分片，耗时可能不均，不按历史耗时自建调度。
-
-分片数见[主检查矩阵](../../.github/workflows/check.yml)，并发数见 [Vitest](../../vitest.config.ts) 和 [Playwright](../../playwright.config.ts) 配置。提高并发曾使真实媒体导出更易超时，调整前须按 CI 实测比较等待时间、runner 总占用与失败情况（[#212](https://github.com/dulltackle/ClapGrid/issues/212)、[#215](https://github.com/dulltackle/ClapGrid/issues/215)）。
-
-[`bounded-run.test.ts`](../../tests/bounded-run.test.ts) 依靠短期限触发取消和退出，作为 `deadline` 项目在所在分片最后独占运行，减少 CPU 竞争。保留夹具自身的故障期限，外层测试须容纳命令超时后的终止等待与[退出确认](bounded-waits.md#预算依据)。
-
-## 报告与失败状态
+## 定位失败
 
 在 Actions 中按失败作业的分片号、运行 ID 和尝试次数下载对应附件。各片保留原生报告，互不合并。
 
@@ -18,14 +10,15 @@
 - 在报告名前加 `checks-` 查找同一分片的 `source-commit.log`、`environment.log` 和资源记录。静态检查和进程追踪的附件前缀分别为 `checks-static-` 和 `linux-process-trace-`。
 - 报告文件检查只确认存在且非空，结果以框架和 Actions 为准。作业耗时看 GitHub job 记录，`/usr/bin/time -v` 的 maxRSS 只反映单进程最大观测值。
 
+### 常见故障
+
+- 超时先查 [Vitest](../../vitest.config.ts) 和 [Playwright](../../playwright.config.ts) 配置。为减少 CPU 竞争，[`bounded-run.test.ts`](../../tests/bounded-run.test.ts) 所在的 `deadline` 项目在同片其他测试结束后独占运行。命令超时专项的外层期限还须容纳终止信号升级和[退出确认](../agents/verification.md#等待与资源清理)。
+- 权限断言失败时核对 Vitest 是否使用与工作区属主一致的普通用户。[进程追踪](../../.github/workflows/process-trace.yml)另用 strace 检查真实进程和 FFmpeg 正向对照，同名业务用例无法替代。
+- 环境异常先看[环境检查](../../.github/actions/test-environment/action.yml)的 `environment.log`。面板用[完整 Chromium](../agents/verification.md#开发检查)，版本不符时仅在容器内重装并试启动。页面渲染用[预装的 Headless Shell](../../scripts/ci/test-image/check-page-browser.ts)，选中路径和真实路径都须匹配 `/ms-playwright` 下的预期路径。检查完整版本及启动结果，失败时禁止补装或回退（[ADR0031](../adr/0031-ci-page-browser.md)）。
+
 ## 测试镜像
 
-镜像定义见 [Dockerfile](../../scripts/ci/test-image/Dockerfile)，实际软件包版本查发布日志中的 `dpkg-query -W`。PR 作业以只读权限按摘要从 GHCR 拉取镜像。Vitest 用与工作区 UID 一致的普通用户运行，以验证只读文件权限。仅进程追踪作业授予 `SYS_PTRACE`。
-
-浏览器故障先查 `environment.log`。同一修订号可能对应不同补丁，须核对完整版本。
-
-- **面板 Chromium。** [启动检查](../../scripts/ci/test-image/panel-chromium.ts)按锁定的 Playwright 核对版本。构建镜像和准备 Playwright 分片时允许在临时容器内重装不匹配的版本，再次启动仍不符则失败。本地按[开发检查](../agents/verification.md#开发检查)处理共享缓存。
-- **页面渲染 Headless Shell。** 发布和使用镜像时都运行[同一检查](../../scripts/ci/test-image/check-page-browser.ts)。按[渲染源码](../../src/business/page-browser.ts)的修订号与目标架构核对 `/ms-playwright` 下的预期路径、选中路径与真实路径，三者须一致。依次检查 `--version`、启动同一文件和 `browser.version()` 的结果。任一步失败立即停止，禁止补装或回退（[ADR0031](../adr/0031-ci-page-browser.md)）。
+镜像定义见 [Dockerfile](../../scripts/ci/test-image/Dockerfile)，实际软件包版本查发布日志中的 `dpkg-query -W`。PR 作业以只读权限按摘要从 GHCR 拉取镜像。仅进程追踪作业授予 `SYS_PTRACE`。
 
 ### 发布与切换
 

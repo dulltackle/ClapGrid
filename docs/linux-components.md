@@ -8,10 +8,10 @@
 
 - Node：官方发行包。
 - FFmpeg/ffprobe：BtbN 自动构建的 GPL linux64/linuxarm64 原包。静态链接第三方媒体依赖，仍需要 glibc 2.28+ 与兼容内核。FFmpeg 的 GPL 许可在原包 LICENSE.txt 中。
-- Chrome Headless Shell：从 Google 的 `chrome-for-testing-public` 存储桶下载 Chrome for Testing 的 linux64／linux-arm64 原包，使用 `unzip` 将含 `LICENSE.headless_shell` 和第三方许可的完整目录安装到 `runtime/browser`。Chromium 使用 BSD 风格许可，第三方条款见原包许可清单，Playwright 使用 Apache-2.0。
+- Chrome Headless Shell 来自 Google 的 Chrome for Testing 原包，保留完整目录中的 `LICENSE.headless_shell` 和第三方许可。Chromium 采用 BSD 风格许可，Playwright 采用 Apache-2.0。
 - 字体：notofonts/noto-cjk 固定 Release 的 `NotoSansCJKsc-Regular.otf` 单字重；SIL OFL 1.1 文本随插件并随字体安装。
 
-BtbN 的[保留策略](https://github.com/BtbN/FFmpeg-Builds#release-retention-policy)只保留最近 14 个日构建及两年的月末构建，故从 [ClapGrid 固定组件 Release](https://github.com/dulltackle/ClapGrid/releases/tag/linux-components-2026-10-21) 下载原包，不依赖上游清理周期。该 Release 长期保留原始二进制、对应 FFmpeg 本体源码、依赖源码、固定构建脚本和 SHA256SUMS；完整源码缓存的分卷拼接方式见 Release 说明。
+因 BtbN 的[保留策略](https://github.com/BtbN/FFmpeg-Builds#release-retention-policy)会清理旧构建，[固定组件 Release](https://github.com/dulltackle/ClapGrid/releases/tag/linux-components-2026-10-21) 长期保存原包、对应 FFmpeg 及依赖源码、构建脚本、许可与摘要。源码分卷拼接见该 Release 说明。
 
 ## 浏览器选择与排障
 

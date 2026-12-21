@@ -17,11 +17,7 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
 - **审阅证据**用 [`evidence`](production-evidence.md) 核对 `evidence` 指向的项目内审阅记录 JSON。声明后，`impact` 也会复核受影响的证据。
 - **交付归档**用 [`pack` 和 `verify-package`](production-package.md) 生成与核对交付包。作者须在 `files` 中列出[清单成员](production-package.md#清单成员)、分类和摘要，工具发现遗漏时不会自动补齐。
 
-每个口播片段还可在 `segments[]` 中声明以下项目内相对路径。
-
-- `assets` 是本片段装配实际使用的图片等额外素材的路径数组。
-- `lastFrame` 是从本片段实际装配输出取得的末帧路径。
-- `transitions` 是本片段装配实际使用的转场输出的路径数组。
+片段可用 `assets` 列出装配使用的额外素材，用 `lastFrame` 指向从实际装配输出提取的末帧，用 `transitions` 列出装配消费的转场输出。均使用项目内相对路径。
 
 这三类文件一经声明，`impact` 要核对对应节点和依赖关系，归档时也须列入 `files`。所有命令的[报告路径保护](../scripts/production/project-file-references.mjs)还覆盖历史引用，防止报告覆盖原件。受保护的路径未必是当前依赖或必需入包的文件。`init` 和 `refs` 的业务输入仍是 `video.md`。
 
@@ -58,7 +54,7 @@ node scripts/production.mjs check --project '/路径/中文 项目' --manifest p
 }
 ```
 
-`typecheck` 指向项目的 TypeScript 配置，制作源须进入编译范围，项目配置不能用 `noCheck` 绕过检查。配音为纯音轨，装配素材为无音轨视频，审阅素材含一条视频与一条音轨。审阅音频与源配音按样本比较，默认最大归一化误差 0.05；有明确编码容差时可指定 `project.audio.maxNormalizedError`（0 到 0.1），该设置不允许任意重新对齐音频。
+`typecheck` 指向项目的 TypeScript 配置，制作源须进入编译范围，不能用 `noCheck` 绕过检查。配音为纯音轨，装配素材为无音轨视频，审阅素材含一条视频与一条音轨。审阅音频与源配音按样本比较，`project.audio.maxNormalizedError` 仅用于明确的编码容差，不能用来重新对齐音频。
 
 ## 检查边界
 
