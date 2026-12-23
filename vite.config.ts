@@ -20,6 +20,6 @@ export default defineConfig({
   root: 'src/panel',
   plugins: [tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src/panel', import.meta.url)) } },
-  build: { outDir: '../../dist/panel', emptyOutDir: true },
+  build: { outDir: '../../dist/panel', emptyOutDir: true, license: { fileName: '.vite/license.json' } },
   environments: { client: { build: { rolldownOptions: { onwarn } } } },
 });

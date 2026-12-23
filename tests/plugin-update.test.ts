@@ -19,9 +19,10 @@ test('旧包和旧服务升级后保留项目，安装失败恢复旧包，缺�
   ownService(() => ({ close: () => stopOwnedServices?.() }));
   const source = join(root, 'source'), market = join(root, 'market'), cache = join(root, 'cache'), workspace = join(root, 'workspace');
   for (const dir of [source, workspace, join(market, '.agents/plugins'), join(market, 'plugins'), cache]) mkdirSync(dir, { recursive: true });
-  for (const name of ['src', 'plugins', 'package.json', 'package-lock.json']) cpSync(join(repo, name), join(source, name), { recursive: true });
+  for (const name of ['src', 'plugins', 'LICENSE', 'package.json', 'package-lock.json']) cpSync(join(repo, name), join(source, name), { recursive: true });
   dependencyView(source, join(repo, 'node_modules'));
-  mkdirSync(join(source, 'dist/panel'), { recursive: true });
+  mkdirSync(join(source, 'dist/panel/.vite'), { recursive: true });
+  writeFileSync(join(source, 'dist/panel/.vite/license.json'), '[]');
   const build = async (label: string) => {
     writeFileSync(join(source, 'dist/panel/index.html'), `<html>${label}</html>`);
     writeFileSync(join(source, 'src/runtime.ts'), readFileSync(join(repo, 'src/runtime.ts'), 'utf8') + `\nexport const releaseFixture = ${JSON.stringify(label)};\n`);

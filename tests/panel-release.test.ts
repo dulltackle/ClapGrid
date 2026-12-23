@@ -19,9 +19,11 @@ async function setup({ createDirectory, execCommand, ownService }: Pick<Resource
   ownService(() => ({ close: () => stopOwnedServices?.() }));
   const source = join(root, 'source'), workspace = join(root, 'workspace');
   mkdirSync(source); mkdirSync(workspace);
-  for (const name of ['src', 'plugins', 'package.json', 'package-lock.json']) cpSync(join(repo, name), join(source, name), { recursive: true });
+  for (const name of ['src', 'plugins', 'LICENSE', 'package.json', 'package-lock.json']) cpSync(join(repo, name), join(source, name), { recursive: true });
   dependencyView(source, join(repo, 'node_modules'));
   mkdirSync(join(source, 'dist/panel/assets'), { recursive: true });
+  mkdirSync(join(source, 'dist/panel/.vite'));
+  writeFileSync(join(source, 'dist/panel/.vite/license.json'), '[]');
   const build = async (label: string, directoryName = label) => {
     writeFileSync(join(source, 'dist/panel/index.html'), `<html><script src="/assets/main.js"></script>${label}</html>`);
     writeFileSync(join(source, 'dist/panel/assets/main.js'), label);

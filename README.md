@@ -97,6 +97,12 @@ npm run runtime -- stop --project /绝对路径/验证项目
 
 明确选择中断任务并退出时，在停止命令末尾加 `--interrupt`。使用自定义端口时，各命令均附加原 `--port`。退出和重开行为见[运行、保存与恢复](docs/product-contract.md#运行保存与恢复)。
 
+## 授权
+
+ClapGrid 的源码、插件包、技能说明与文档采用 [MIT 许可](LICENSE)，理由见 [ADR0032](docs/adr/0032-mit-license.md)。
+
+第三方内容沿用各自许可，不受上述授权覆盖。安装包内的 `THIRD-PARTY-NOTICES.txt` 在构建时按实际打包的依赖生成。Node、FFmpeg、Chrome Headless Shell 和字体由安装脚本单独下载，来源与许可见 [Linux 组件](docs/linux-components.md#固定第三方来源)。
+
 ## 自动检查与本地复现
 
 按[检查与验收](docs/agents/verification.md)选择检查范围，按[原生 CI](docs/testing/native-ci.md)定位失败分片和报告。

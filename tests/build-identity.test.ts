@@ -1,7 +1,7 @@
 import { test, type ResourceFixtures } from './helpers/resource-test.js';
 import { vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { rmSync, mkdirSync, writeFileSync, readFileSync, cpSync } from 'node:fs';
+import { existsSync, rmSync, mkdirSync, writeFileSync, readFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { dependencyView } from './helpers/temporary-repository.js';
@@ -11,12 +11,13 @@ type Resources = Pick<ResourceFixtures, 'command' | 'connectMcp' | 'createDirect
 const repository = resolve('.');
 function fixture(t: Pick<Resources, 'createDirectory'>) {
   const root = t.createDirectory(join(tmpdir(), 'clapgrid-build-identity-'));
-  for (const name of ['src', 'plugins', 'package.json', 'package-lock.json']) {
+  for (const name of ['src', 'plugins', 'LICENSE', 'package.json', 'package-lock.json']) {
     // 依赖只共享读取；源文件和构建输出使用隔离目录。
     cpSync(join(repository, name), join(root, name), { recursive: true });
   }
   dependencyView(root, join(repository, 'node_modules'));
-  mkdirSync(join(root, 'dist/panel'), { recursive: true });
+  mkdirSync(join(root, 'dist/panel/.vite'), { recursive: true });
+  writeFileSync(join(root, 'dist/panel/.vite/license.json'), '[]');
   writeFileSync(join(root, 'dist/panel/index.html'), '<!doctype html><html>原始面板</html>');
   return root;
 }
@@ -25,12 +26,32 @@ async function build(t: Pick<Resources, 'execBytes'>, root: string) {
   return JSON.parse(readFileSync(join(root, 'dist/plugin/clapgrid/build-identity.json'), 'utf8'));
 }
 
+test('插件包附带授权和实际打包依赖的声明，缺少许可信息时构建失败', async ({ createDirectory, execBytes, execText }) => {
+  const t = { createDirectory, execBytes };
+  const root = fixture(t);
+  const licenses = join(root, 'dist/panel/.vite/license.json');
+  writeFileSync(licenses, JSON.stringify([{ name: 'panel-only', version: '1.0.0', identifier: 'MIT', text: '面板依赖许可' }]));
+  await build(t, root);
+  const plugin = join(root, 'dist/plugin/clapgrid');
+  assert.equal(readFileSync(join(plugin, 'LICENSE'), 'utf8'), readFileSync(join(repository, 'LICENSE'), 'utf8'));
+  const notices = readFileSync(join(plugin, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+  for (const expected of ['panel-only@1.0.0 (MIT)\n\n面板依赖许可', /^zod@\S+ \(MIT\)$/m, /^tailwindcss@/m, 'Copyright (c) 2023 shadcn']) {
+    assert.ok(typeof expected === 'string' ? notices.includes(expected) : expected.test(notices), String(expected));
+  }
+  assert.doesNotMatch(notices, /^(vite|esbuild|typescript)@/m, '构建工具不进入安装包');
+  assert.equal(existsSync(join(plugin, 'dist/panel/.vite')), false);
+  for (const entry of [{ name: 'broken', version: '1.0.0', identifier: 'MIT' }, { name: 'broken', version: '1.0.0', text: '许可' }]) {
+    writeFileSync(licenses, JSON.stringify([entry]));
+    await assert.rejects(execText(process.execPath, [join(repository, 'scripts/build-plugin.mjs')], { cwd: root, encoding: 'utf8' }), /缺少许可信息：broken@1\.0\.0/);
+  }
+});
+
 test('插件构建携带源码状态，清单版本与身份一致，内容改变产生新版本和指纹', async ({ createDirectory, execBytes }) => {
   const t = { createDirectory, execBytes };
   const root = fixture(t);
   writeFileSync(join(root, '.gitignore'), 'dist/\nnode_modules\n');
   (await execBytes('git', ['init', '-q'], { cwd: root }));
-  (await execBytes('git', ['add', '.gitignore', 'src', 'plugins', 'package.json', 'package-lock.json'], { cwd: root }));
+  (await execBytes('git', ['add', '.gitignore', 'src', 'plugins', 'LICENSE', 'package.json', 'package-lock.json'], { cwd: root }));
   (await execBytes('git', ['-c', 'user.name=测试', '-c', 'user.email=test@example.invalid', 'commit', '-qm', '初始源码'], { cwd: root }));
   const first = (await build(t, root));
   assert.equal(first.state, 'known');

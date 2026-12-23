@@ -207,6 +207,40 @@ installTest('另一个 install 持有锁时明确提示且不触碰组件', asyn
   assert.deepEqual(readdirSync(runtime), ['install.lock']);
 });
 
+installTest('安装 FFmpeg 时随程序保存许可，原包缺少许可则不发布', async ({ command, createDirectory }) => {
+  const root = createDirectory(join(tmpdir(), 'clapgrid-media-license-'));
+  installTools(root);
+  for (const tool of ['curl', 'tar', 'sha256sum', 'fc-list']) unlinkSync(join(root, tool));
+  const tool = (name: string, body: string) => writeFileSync(join(root, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  symlinkSync(process.execPath, join(root, 'node'));
+  symlinkSync('/usr/bin/chmod', join(root, 'chmod'));
+  tool('fc-list', 'echo Noto');
+  tool('sha256sum', 'exit 0');
+  tool('chrome-headless-shell', `echo "Google Chrome for Testing ${pageBrowserVersion}"`);
+  tool('curl', 'while (( $# )); do if [[ $1 == -o ]]; then echo archive > "$2"; exit; fi; shift; done');
+  // 替身只产生安装入口需要的包结构和能力输出，不下载真实 FFmpeg。
+  tool('tar', `extracted=\${2%.tar.xz}; mkdir -p "$extracted/bin"
+[[ -z $FIXTURE_LICENSE ]] || echo "$FIXTURE_LICENSE" > "$extracted/LICENSE.txt"
+echo '#!/bin/bash
+if [[ $2 == -encoders ]]; then echo " libx264 mpeg4 libvpx libvorbis ffv1 aac "; else echo " font <string>"; fi' > "$extracted/bin/ffmpeg"
+echo '#!/bin/bash' > "$extracted/bin/ffprobe"
+chmod +x "$extracted/bin/ffmpeg" "$extracted/bin/ffprobe"`);
+  const runtime = join(root, 'runtime');
+  const install = (license: string) => command('/bin/bash', [script, 'install'], {
+    env: { ...process.env, PATH: root, CLAPGRID_RUNTIME_HOME: runtime, CLAPGRID_HEADLESS_SHELL: '', FIXTURE_LICENSE: license }, encoding: 'utf8',
+  });
+  const missing = await install('');
+  assert.equal(missing.status, 13, missing.stderr);
+  assert.match(missing.stderr, /无法保存 FFmpeg 许可/);
+  assert.deepEqual(readdirSync(join(runtime, 'media')), []);
+  const installed = await install('GPL 许可夹具');
+  assert.equal(installed.status, 0, installed.stderr);
+  for (const name of ['ffmpeg', 'ffprobe']) {
+    assert.deepEqual(readdirSync(join(runtime, 'media', name)).sort(), ['LICENSE.txt', name]);
+    assert.equal(readFileSync(join(runtime, 'media', name, 'LICENSE.txt'), 'utf8'), 'GPL 许可夹具\n');
+  }
+});
+
 test('check 使用用户目录的媒体组件，系统已有的可用组件仍优先', async ({ command, createDirectory, skip }) => {
   const root = createDirectory(join(tmpdir(), 'clapgrid-components-'));
   if (!(await ready({ command }, root))) skip('需要真实媒体组件；不在测试中安装宿主组件');
