@@ -10,11 +10,12 @@ import { fullPage, pageProject } from './helpers/page-project.js';
 test('正式插件包不含风格库，通过服务生成自带依赖的页面与默认字幕预览', async ({ createDirectory, execBytes, execCommand, startService, command }) => {
   const repo = resolve('.');
   const build = createDirectory(join(tmpdir(), 'clapgrid-page-package-'));
-  for (const name of ['src', 'plugins', 'package.json', 'package-lock.json']) {
+  for (const name of ['src', 'plugins', 'LICENSE', 'package.json', 'package-lock.json']) {
     cpSync(join(repo, name), join(build, name), { recursive: true });
   }
   dependencyView(build, join(repo, 'node_modules'));
-  mkdirSync(join(build, 'dist/panel'), { recursive: true });
+  mkdirSync(join(build, 'dist/panel/.vite'), { recursive: true });
+  writeFileSync(join(build, 'dist/panel/.vite/license.json'), '[]');
   writeFileSync(join(build, 'dist/panel/index.html'), 'panel');
   await execCommand(process.execPath, [join(repo, 'scripts/build-plugin.mjs')], { cwd: build });
   const p = await pageProject({ createDirectory, execBytes, startService });

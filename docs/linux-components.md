@@ -7,7 +7,7 @@
 ## 固定第三方来源
 
 - Node：官方发行包。
-- FFmpeg/ffprobe：BtbN 自动构建的 GPL linux64/linuxarm64 原包。静态链接第三方媒体依赖，仍需要 glibc 2.28+ 与兼容内核。FFmpeg 的 GPL 许可在原包 LICENSE.txt 中。
+- FFmpeg/ffprobe：BtbN 自动构建的 GPL linux64/linuxarm64 原包。静态链接第三方媒体依赖，仍需要 glibc 2.28+ 与兼容内核。FFmpeg 的 GPL 许可在原包 `LICENSE.txt` 中，安装时随 ffmpeg 和 ffprobe 各保存一份。
 - Chrome Headless Shell 来自 Google 的 Chrome for Testing 原包，保留完整目录中的 `LICENSE.headless_shell` 和第三方许可。Chromium 采用 BSD 风格许可，Playwright 采用 Apache-2.0。
 - 字体：notofonts/noto-cjk 固定 Release 的 `NotoSansCJKsc-Regular.otf` 单字重；SIL OFL 1.1 文本随插件并随字体安装。
 

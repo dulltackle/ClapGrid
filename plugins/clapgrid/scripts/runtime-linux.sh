@@ -163,6 +163,7 @@ case "$action" in
         if { [[ $tool == ffmpeg ]] && ! ffmpeg_ready ffmpeg; } || { [[ $tool == ffprobe ]] && ! ffprobe -version >/dev/null 2>&1; }; then
           mkdir -p -- "$temporary/$tool" || install_failed '无法准备媒体组件'
           mv -- "$extracted/bin/$tool" "$temporary/$tool/$tool" || install_failed '无法准备媒体程序'
+          cat -- "$extracted/LICENSE.txt" > "$temporary/$tool/LICENSE.txt" || install_failed '无法保存 FFmpeg 许可'
           publish "$temporary/$tool" "$runtime_home/media/$tool"
         fi
       done
